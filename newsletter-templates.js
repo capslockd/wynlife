@@ -1,10 +1,11 @@
 /* newsletter-templates.js — WynLife Church Management App
    ---------------------------------------------------------------------------
-   Turns one "content" object into ready-to-send email HTML, in three designs:
+   Turns one "content" object into ready-to-send email HTML, in four designs:
 
      classic    light page, navy masthead, full-bleed image cards
      dark       navy page, big display headings, quiet rules
      editorial  warm paper stock, ruled sections
+     christmas  evergreen, cranberry and gold on cream, star dividers
 
    The browser renders the email (here) and hands the finished HTML to the
    Apps Script backend, which posts it to Brevo. That keeps one copy of each
@@ -20,10 +21,17 @@ window.WynNewsletter = (function () {
 
   var SITE = 'https://www.wynlife.com.au';
 
+  /* `column` is how wide the design draws its pictures, in px: uploads are
+     sized against it. The inset designs leave a margin either side. */
   var DESIGNS = [
-    { id: 'classic',   label: 'Classic',   note: 'Light page, navy masthead, full-bleed image cards.' },
-    { id: 'dark',      label: 'Dark',      note: 'Navy page, large display headings, quiet rules.' },
-    { id: 'editorial', label: 'Editorial', note: 'Warm paper stock, ruled sections.' }
+    { id: 'classic',   label: 'Classic',   column: 600,
+      note: 'Light page, navy masthead, full-bleed image cards.' },
+    { id: 'dark',      label: 'Dark',      column: 600,
+      note: 'Navy page, large display headings, quiet rules.' },
+    { id: 'editorial', label: 'Editorial', column: 532,
+      note: 'Warm paper stock, ruled sections.' },
+    { id: 'christmas', label: 'Christmas', column: 532,
+      note: 'Evergreen and cranberry on cream, a greeting and star dividers.' }
   ];
 
   /* ── Small helpers ───────────────────────────────────────────────────── */
@@ -724,12 +732,248 @@ window.WynNewsletter = (function () {
       '    td.glance { padding-left: 20px !important; padding-right: 20px !important; }\n');
   }
 
+  /* ── Design 4: Christmas ─────────────────────────────────────────────── */
+
+  /*
+   * Evergreen, cranberry and gold on cream, like a Christmas card. A
+   * Melbourne Christmas is a summer one, so the motif is the star rather
+   * than snow. Every ornament is a coloured cell or a text glyph — ✦ and ★,
+   * neither of which iOS turns into an emoji — so the decoration survives
+   * an inbox that blocks pictures.
+   */
+  function renderChristmas(c) {
+    var PAD = '34px';
+    var GREEN = '#123e2c';
+    var BERRY = '#9e1b32';
+    var GOLD = '#c39a45';            /* rules and ornaments only: too light for text */
+    var GOLD_TEXT = '#86651c';       /* gold that still reads on cream */
+    var GOLD_ON_GREEN = '#e2c47a';
+    var CREAM = '#fbf6ec';
+    var TINT = '#f3e9d2';
+    var GEORGIA = 'font-family:Georgia,\'Times New Roman\',serif;';
+    var ARIAL = 'font-family:Arial,Helvetica,sans-serif;';
+    var KICKER = ARIAL + ' font-size:11px; line-height:14px; mso-line-height-rule:exactly; ' +
+      'letter-spacing:2.5px; text-transform:uppercase; color:' + BERRY + '; font-weight:bold;';
+    var BODY = ARIAL + ' font-size:15px; line-height:25px; mso-line-height-rule:exactly; color:#33403a;';
+    var SMALL = ARIAL + ' font-size:13px; line-height:21px; mso-line-height-rule:exactly; color:#56635b;';
+    var H2 = GEORGIA + ' font-size:26px; line-height:32px; mso-line-height-rule:exactly; ' +
+      'color:' + GREEN + '; font-weight:bold;';
+    var CAPS_GOLD = ARIAL + ' font-size:11px; line-height:16px; mso-line-height-rule:exactly; ' +
+      'letter-spacing:2px; text-transform:uppercase; color:' + GOLD_TEXT + '; font-weight:bold;';
+    var IMG_W = 532;
+    var out = [];
+
+    /** A full-width stripe of solid colour: the ribbon at the top and bottom. */
+    function band(color, height) {
+      return '  <tr>\n    <td height="' + height + '" bgcolor="' + color + '" style="height:' + height +
+        'px; line-height:' + height + 'px; font-size:0; mso-line-height-rule:exactly; ' +
+        'background-color:' + color + ';">&nbsp;</td>\n  </tr>';
+    }
+
+    function hairline(color) {
+      return tbl() +
+        '<tr><td height="1" bgcolor="' + color + '" style="height:1px; line-height:1px; font-size:0; ' +
+        'mso-line-height-rule:exactly; background-color:' + color + ';">&nbsp;</td></tr></table>';
+    }
+
+    /** A gold rule broken by a star — the divider between sections. */
+    function ornament() {
+      return tbl() + '<tr>' +
+        '<td width="50%" valign="middle" style="width:50%;">' + hairline(GOLD) + '</td>' +
+        '<td align="center" valign="middle" style="padding:0 12px; white-space:nowrap; ' + GEORGIA +
+        ' font-size:14px; line-height:14px; mso-line-height-rule:exactly; color:' + GOLD + ';">' +
+        '&#10022;</td>' +
+        '<td width="50%" valign="middle" style="width:50%;">' + hairline(GOLD) + '</td>' +
+        '</tr></table>';
+    }
+
+    function row(top, inner) {
+      return '  <tr>\n    <td class="pad" style="padding:' + top + ' ' + PAD + ' 0 ' + PAD + ';">' +
+        inner + '</td>\n  </tr>';
+    }
+
+    function picture(top, url, alt) {
+      return has(url) ? row(top, image(url, alt, IMG_W)) : '';
+    }
+
+    /* Masthead — a cranberry ribbon over an evergreen band */
+    out.push(band(BERRY, 6));
+    out.push('  <tr>\n    <td bgcolor="' + GREEN + '" class="pad" style="background-color:' + GREEN +
+      '; padding:24px ' + PAD + ' 22px ' + PAD + ';">' +
+      tbl() + '<tr>' +
+      '<td align="left" valign="middle" width="260" style="width:260px;">' +
+      '<a href="' + esc(SITE) + '/" style="text-decoration:none;">' +
+      image(c.header.bannerUrl, 'WynLife Church', 220) + '</a></td>' +
+      '<td align="right" valign="middle" style="' + ARIAL + ' font-size:11px; line-height:16px; ' +
+      'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; ' +
+      'color:' + GOLD_ON_GREEN + '; font-weight:bold;">' + escBr(c.header.kicker) + '</td>' +
+      '</tr></table></td>\n  </tr>');
+    out.push(band(GOLD, 2));
+
+    /* The greeting — a star, the words, and a verse, centred like a card */
+    var greeting = has(c.header.greeting) || has(c.header.greetingVerse);
+    if (greeting) {
+      out.push('  <tr>\n    <td class="pad" align="center" style="padding:32px ' + PAD + ' 0 ' + PAD +
+        '; text-align:center;">' +
+        '<div style="' + GEORGIA + ' font-size:26px; line-height:26px; mso-line-height-rule:exactly; ' +
+        'color:' + GOLD + ';">&#9733;</div>' +
+        (has(c.header.greeting) ? '<div class="greet" style="' + GEORGIA + ' font-size:46px; ' +
+          'line-height:52px; mso-line-height-rule:exactly; font-style:italic; color:' + BERRY +
+          '; padding-top:10px;">' + escBr(c.header.greeting) + '</div>' : '') +
+        (has(c.header.greetingVerse) ? '<div style="' + GEORGIA + ' font-size:17px; line-height:27px; ' +
+          'mso-line-height-rule:exactly; font-style:italic; color:' + GREEN + '; padding-top:12px;">' +
+          '&ldquo;' + escBr(c.header.greetingVerse) + '&rdquo;</div>' : '') +
+        (has(c.header.greetingRef) ? '<div style="' + CAPS_GOLD + ' padding-top:10px;">' +
+          escBr(c.header.greetingRef) + '</div>' : '') +
+        '</td>\n  </tr>');
+    }
+
+    /* Section 1 — sermon */
+    out.push(row(greeting ? '30px' : '32px',
+      (greeting ? '<div style="padding-bottom:28px;">' + ornament() + '</div>' : '') +
+      (has(c.sermon.kicker) ? '<div style="' + KICKER + ' padding-bottom:10px;">' +
+        escBr(c.sermon.kicker) + '</div>' : '') +
+      (has(c.sermon.title) ? '<div class="h1" style="' + GEORGIA + ' font-size:34px; line-height:40px; ' +
+        'mso-line-height-rule:exactly; color:' + GREEN + '; font-weight:bold;">' +
+        escBr(c.sermon.title) + '</div>' : '') +
+      (has(c.sermon.reference) ? '<div style="' + CAPS_GOLD + ' padding-top:12px;">' +
+        escBr(c.sermon.reference) + '</div>' : '')));
+    out.push(picture('22px', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
+    out.push(row('22px', prose(c.sermon.body, GEORGIA + ' font-size:17px; line-height:29px; ' +
+      'mso-line-height-rule:exactly; color:#33403a;', 16)));
+
+    /* Times — an evergreen tag with a cranberry edge */
+    var glance = timesCells(c, {
+      padY: '18px', gap: '14px', edge: '20px', cellClass: 'glance',
+      labelStyle: ARIAL + ' font-size:10px; line-height:14px; mso-line-height-rule:exactly; ' +
+        'letter-spacing:2px; text-transform:uppercase; color:' + GOLD_ON_GREEN + '; font-weight:bold;',
+      valueStyle: GEORGIA + ' font-size:22px; line-height:28px; mso-line-height-rule:exactly; ' +
+        'color:' + CREAM + '; font-weight:bold; padding-top:5px;',
+      detailStyle: ARIAL + ' font-size:13px; line-height:19px; mso-line-height-rule:exactly; ' +
+        'color:#cddbd2; padding-top:3px;'
+    });
+    if (glance) {
+      out.push(row('26px', tbl('background-color:' + GREEN + '; border-top:4px solid ' + BERRY + ';',
+        'bgcolor="' + GREEN + '"') + '<tr>' + glance + '</tr></table>'));
+    }
+
+    /* Sections 2–6 */
+    liveSections(c).forEach(function (item) {
+      out.push(row('34px', ornament() +
+        (has(item.label) ? '<div style="' + KICKER + ' padding-top:24px;">' +
+          escBr(item.label) + '</div>' : '') +
+        (has(item.title) ? '<div style="' + H2 + ' padding-top:' + (has(item.label) ? '10px' : '24px') +
+          ';">' + escBr(item.title) + '</div>' : '') +
+        prose(item.body, BODY + ' padding-top:12px;', 12)));
+      out.push(picture('20px', item.imageUrl, item.imageAlt || item.title));
+      var tail =
+        detailTable(item.details, {
+          tableStyle: '',
+          rule: 'border-top:1px solid ' + GOLD + ';',
+          lastRule: 'border-top:1px solid ' + GOLD + '; border-bottom:1px solid ' + GOLD + ';',
+          keyStyle: CAPS_GOLD + ' font-size:10px;',
+          valueStyle: ARIAL + ' font-size:15px; line-height:22px; mso-line-height-rule:exactly; ' +
+            'color:' + GREEN + ';'
+        }) +
+        (has(item.quote) ? '<div style="' + GEORGIA + ' font-size:17px; line-height:28px; ' +
+          'mso-line-height-rule:exactly; font-style:italic; color:' + BERRY + '; padding-top:18px;">' +
+          '&ldquo;' + escBr(item.quote) + '&rdquo;</div>' : '') +
+        (has(item.quoteRef) || has(item.linkUrl)
+          ? '<div style="' + CAPS_GOLD + ' font-size:10px; padding-top:10px;">' + escBr(item.quoteRef) +
+            (has(item.quoteRef) && has(item.linkUrl) ? ' &nbsp;&middot;&nbsp; ' : '') +
+            linkTo(item.linkUrl, item.linkLabel || 'Learn more',
+                   'color:' + BERRY + '; text-decoration:underline;') + '</div>'
+          : '');
+      if (tail) out.push(row('22px', tail));
+    });
+
+    /* Section 7 — giving */
+    if (c.giving.enabled !== false) {
+      out.push(row('34px', ornament() +
+        '<div style="' + KICKER + ' padding-top:24px;">' + escBr(c.giving.label) + '</div>' +
+        (has(c.giving.title) ? '<div style="' + H2 + ' padding-top:10px;">' +
+          escBr(c.giving.title) + '</div>' : '') +
+        prose(c.giving.intro, BODY + ' padding-top:12px;', 12)));
+      var givingRows = detailTable(c.giving.rows, {
+        tableStyle: '',
+        rule: '',
+        lastRule: '',
+        keyStyle: CAPS_GOLD + ' font-size:10px;',
+        valueStyle: ARIAL + ' font-size:15px; line-height:22px; mso-line-height-rule:exactly; ' +
+          'color:' + GREEN + ';'
+      });
+      out.push(row('18px',
+        (givingRows
+          ? tbl('background-color:' + TINT + '; border-top:3px solid ' + GOLD + ';',
+                'bgcolor="' + TINT + '"') +
+            '<tr><td style="padding:16px 20px;">' + givingRows + '</td></tr></table>'
+          : '') +
+        prose(c.giving.note, SMALL + ' padding-top:12px;', 8)));
+      out.push(picture('20px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
+    }
+
+    /* Section 8 — child safety */
+    if (c.childSafe.enabled !== false) {
+      out.push(row('34px', ornament() +
+        '<div style="' + KICKER + ' padding:24px 0 10px 0;">' + escBr(c.childSafe.label) + '</div>' +
+        prose(c.childSafe.body, BODY, 12)));
+      (c.childSafe.images || []).forEach(function (img, i) {
+        out.push(picture(i ? '12px' : '18px', img.url, img.alt));
+      });
+    }
+
+    /* Closing */
+    out.push(picture('34px', c.footer.closingImageUrl, c.footer.closingImageAlt));
+    if (has(c.footer.closingTitle) || has(c.footer.ctaUrl)) {
+      out.push(row('26px',
+        '<div class="poster" style="' + GEORGIA + ' font-size:30px; line-height:36px; ' +
+        'mso-line-height-rule:exactly; color:' + GREEN + '; font-weight:bold;">' +
+        escBr(c.footer.closingTitle) + '</div>' +
+        (has(c.footer.closingText) ? '<div style="' + BODY + ' color:#56635b; padding-top:10px;">' +
+          escBr(c.footer.closingText) + '</div>' : '') +
+        button(c.footer.ctaUrl, c.footer.ctaLabel, BERRY, '#ffffff')));
+    }
+
+    /* Footer — back into the evergreen, tied off with the ribbon again */
+    out.push('  <tr>\n    <td style="padding:36px 0 0 0; font-size:0; line-height:0;">&nbsp;</td>\n  </tr>');
+    out.push(band(GOLD, 2));
+    out.push('  <tr>\n    <td bgcolor="' + GREEN + '" class="pad" style="background-color:' + GREEN +
+      '; padding:30px ' + PAD + ' 28px ' + PAD + ';">' +
+      tbl() + '<tr>' +
+      (has(c.footer.logoUrl)
+        ? '<td width="110" valign="top" style="width:110px; padding-right:20px;">' +
+          image(c.footer.logoUrl, 'WynLife Church', 90) + '</td>'
+        : '') +
+      '<td valign="top">' +
+      '<div style="' + ARIAL + ' font-size:14px; line-height:22px; mso-line-height-rule:exactly; ' +
+      'color:' + CREAM + '; font-weight:bold;">' + escBr(c.footer.orgName) + '</div>' +
+      '<div style="' + ARIAL + ' font-size:13px; line-height:21px; mso-line-height-rule:exactly; ' +
+      'color:#cddbd2; padding-top:4px;">' + escBr(c.footer.address) + '</div>' +
+      '<div style="' + ARIAL + ' font-size:11px; line-height:18px; mso-line-height-rule:exactly; ' +
+      'letter-spacing:1.5px; text-transform:uppercase; font-weight:bold; padding-top:14px;">' +
+      footerLinks(c, GOLD_ON_GREEN) + '</div>' +
+      '</td></tr></table>' +
+      '<div style="' + ARIAL + ' font-size:11px; line-height:18px; mso-line-height-rule:exactly; ' +
+      'color:#9fb6a8; padding-top:22px;">' + escBr(c.footer.legal) +
+      ' &nbsp;<a href="' + UNSUB + '" style="color:#9fb6a8; text-decoration:underline;">Unsubscribe</a></div>' +
+      '</td>\n  </tr>');
+    out.push(band(BERRY, 6));
+
+    return shell(c, '#0b2a1f', CREAM, out.filter(Boolean).join('\n'),
+      '    .h1 { font-size: 28px !important; line-height: 33px !important; }\n' +
+      '    .greet { font-size: 36px !important; line-height: 42px !important; }\n' +
+      '    .poster { font-size: 25px !important; line-height: 30px !important; }\n' +
+      /* td.<class> outranks .stack, so the evergreen block keeps its inset. */
+      '    td.glance { padding-left: 20px !important; padding-right: 20px !important; }\n');
+  }
+
   /* ── Public API ──────────────────────────────────────────────────────── */
 
   var RENDERERS = {
     classic:   renderClassic,
     dark:      renderDark,
-    editorial: renderEditorial
+    editorial: renderEditorial,
+    christmas: renderChristmas
   };
 
   /**
@@ -747,6 +991,10 @@ window.WynNewsletter = (function () {
         bannerUrl: SITE + '/assets/newsletter/wynlife-banner.png',
         logoDarkUrl: SITE + '/assets/newsletter/wynlife-logo-navy.png',
         kicker: 'Weekly\nNewsletter',
+        /* Only the Christmas design shows the greeting. */
+        greeting: 'Merry Christmas',
+        greetingVerse: 'For unto us a child is born, unto us a son is given.',
+        greetingRef: 'Isaiah 9:6',
         times: [
           { label: 'Sunday Service',   value: '10:00 AM', detail: '208 Ballan Rd, Wyndham Vale' },
           { label: 'Wednesday Prayer', value: '7:00 PM',  detail: 'WynLife Centre' }
@@ -985,6 +1233,12 @@ window.WynNewsletter = (function () {
       lines.push('');
     }
     push('', c.header.kicker.replace(/\n/g, ' '));
+    if (c.design === 'christmas') {
+      push('', [c.header.greeting,
+        has(c.header.greetingVerse)
+          ? '"' + c.header.greetingVerse + '" ' + (c.header.greetingRef || '') : ''
+      ].filter(has).join('\n'));
+    }
     push(c.sermon.kicker, [c.sermon.title, c.sermon.reference, c.sermon.body]
       .filter(has).join('\n'));
     liveSections(c).forEach(function (item) {
