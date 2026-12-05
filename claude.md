@@ -134,7 +134,7 @@ Google Apps Script web app.
 | `admin-api.js` | Shared API client, session handling, date helpers |
 | `admin-config.js` | **The one file to edit** — holds the Apps Script `/exec` URL |
 | `admin.css` | Console and kiosk styling (uses `style.css` variables) |
-| `newsletter-templates.js` | The three email designs — turns one content object into sendable HTML |
+| `newsletter-templates.js` | The four email designs — turns one content object into sendable HTML |
 | `site-content.js` | The website's editable regions — content defaults and the HTML for each region |
 | `sunday-school-checkin.html` / `.js` | Parent-facing sign in / sign out kiosk (no login) |
 | `apps-script/Code.gs` | The backend: sheet setup, auth, members, attendance, reports |
@@ -170,9 +170,9 @@ needs `setup()` re-run on the sheet.
 
 ### Newsletter
 
-*Newsletter > Compose* builds a weekly email in one of three designs and sends
-it through **Brevo**, one copy per recipient, to the **Newsletter Recipients**
-sheet. The sections are: header, section 1 (sermon), sections 2–6 (five
+*Newsletter > Compose* builds a weekly email in one of four designs — Classic,
+Dark, Editorial, and a seasonal Christmas one — and sends it through **Brevo**,
+one copy per recipient, to the **Newsletter Recipients** sheet. The sections are: header, section 1 (sermon), sections 2–6 (five
 announcement slots), section 7 (giving), section 8 (child safety), footer.
 Everything but the sermon and the announcements is standing content, pre-filled
 from `WynNewsletter.blank()`.

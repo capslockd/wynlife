@@ -1700,6 +1700,15 @@
               nlImage('Logo for the Editorial design', 'header.logoDarkUrl',
                       'The navy logo used on the pale paper design.') +
               nlArea('Corner text', 'header.kicker', 'One line per row.', 2) +
+              nlText('Christmas greeting', 'header.greeting',
+                     'Shown under the masthead by the Christmas design only. ' +
+                     'Clear it and the verse to leave the greeting out.',
+                     'e.g. Merry Christmas') +
+              '<div class="adm-grid-2">' +
+                nlText('Greeting verse', 'header.greetingVerse',
+                       'The quotation marks are added for you.') +
+                nlText('Verse reference', 'header.greetingRef', '', 'e.g. Isaiah 9:6') +
+              '</div>' +
               [0, 1].map(function (i) {
                 return '<div class="adm-grid-2">' +
                   nlText('Time ' + (i + 1) + ' label', 'header.times.' + i + '.label') +
@@ -2072,11 +2081,12 @@
 
     say('Preparing ' + file.name + '…');
 
-    /* The Editorial design insets its pictures; the other two run full bleed. */
+    /* Some designs inset their pictures, others run them full bleed. */
+    var design = W.DESIGNS.filter(function (d) { return d.id === nlDraft.design; })[0];
     var size = {
       maxEdge: NL_MAX_EDGE,
       targetBytes: NL_TARGET_BYTES,
-      columnWidth: nlDraft.design === 'editorial' ? 532 : 600
+      columnWidth: (design && design.column) || 600
     };
 
     prepareImage(file, size).then(function (ready) {
