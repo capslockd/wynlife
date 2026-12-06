@@ -1,17 +1,20 @@
 /* newsletter-templates.js — WynLife Church Management App
    ---------------------------------------------------------------------------
-   Turns one "content" object into ready-to-send email HTML, in four designs:
+   Turns one "content" object into ready-to-send email HTML, in five designs:
 
      classic    light page, navy masthead, full-bleed image cards
      dark       navy page, big display headings, quiet rules
      editorial  warm paper stock, ruled sections
      christmas  evergreen, cranberry and gold on cream, star dividers
+     easter     dawn colours over warm white, cross dividers
 
    The browser renders the email (here) and hands the finished HTML to the
    Apps Script backend, which posts it to Brevo. That keeps one copy of each
    design instead of one in JavaScript and another in Apps Script.
 
-   Everything is table-based, inline-styled, 600px wide and Outlook-safe.
+   Everything is table-based, inline-styled and Outlook-safe: 600px wide on
+   a desktop, the full width of the screen on a phone. All five keep to one
+   set of type rules, set out under "Type" below.
    --------------------------------------------------------------------------- */
 
 window.WynNewsletter = (function () {
@@ -22,7 +25,9 @@ window.WynNewsletter = (function () {
   var SITE = 'https://www.wynlife.com.au';
 
   /* `column` is how wide the design draws its pictures, in px: uploads are
-     sized against it. The inset designs leave a margin either side. */
+     sized against it. The inset designs leave a margin either side.
+     `greeting` marks a seasonal design: it shows a greeting under the
+     masthead, and these are the words it starts with. */
   var DESIGNS = [
     { id: 'classic',   label: 'Classic',   column: 600,
       note: 'Light page, navy masthead, full-bleed image cards.' },
@@ -31,8 +36,22 @@ window.WynNewsletter = (function () {
     { id: 'editorial', label: 'Editorial', column: 532,
       note: 'Warm paper stock, ruled sections.' },
     { id: 'christmas', label: 'Christmas', column: 532,
-      note: 'Evergreen and cranberry on cream, a greeting and star dividers.' }
+      note: 'Evergreen and cranberry on cream, a greeting and star dividers.',
+      greeting: { greeting: 'Merry Christmas',
+                  greetingVerse: 'For unto us a child is born, unto us a son is given.',
+                  greetingRef: 'Isaiah 9:6' } },
+    { id: 'easter',    label: 'Easter',    column: 600,
+      note: 'Dawn colours over warm white, a greeting and cross dividers.',
+      greeting: { greeting: 'He is risen!',
+                  greetingVerse: 'I am the resurrection and the life.',
+                  greetingRef: 'John 11:25' } }
   ];
+
+  var GREETING_KEYS = ['greeting', 'greetingVerse', 'greetingRef'];
+
+  function designById(id) {
+    return DESIGNS.filter(function (d) { return d.id === id; })[0] || null;
+  }
 
   /* ── Small helpers ───────────────────────────────────────────────────── */
 
@@ -58,24 +77,125 @@ window.WynNewsletter = (function () {
       .filter(function (part) { return part.length > 0; });
   }
 
-  /** Renders prose as one <div> per paragraph, spaced by `gap` px. */
-  function prose(text, style, gap) {
-    return paragraphs(text).map(function (para, i) {
-      return '<div style="' + style + (i ? ' padding-top:' + (gap || 16) + 'px;' : '') + '">' +
-        escBr(para) + '</div>';
-    }).join('');
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+                'August', 'September', 'October', 'November', 'December'];
+
+  /** The issue date as people say it — "7 December 2026" — or '' if unset. */
+  function longDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    var month = m && MONTHS[Number(m[2]) - 1];
+    return month ? Number(m[3]) + ' ' + month + ' ' + m[1] : '';
   }
+
+  /* ── Type ────────────────────────────────────────────────────────────── */
+
+  /*
+   * The rules every design keeps to. They are what keep a newsletter easy to
+   * read rather than busy, so a new design should keep to them too:
+   *
+   *  - Running text is 16px, and the sermon 18px in serif. Only the small
+   *    print goes below 14px, and nothing below 12px.
+   *  - Capitals are for one thing, a section's label. References, links,
+   *    table headings, buttons and footer links are set as they are typed:
+   *    a page of tiny spaced-out capitals is what made it look cluttered.
+   *  - Four text colours a design: ink, headings, one accent for labels and
+   *    links, and a muted tone for references and small print.
+   *  - An announcement keeps its words together, always in the same order:
+   *    label, title, picture, then text, details, quotation and link.
+   *  - Space between blocks comes from gap(), a line of exact height, which
+   *    Outlook on Windows keeps; padding on a <div> it does not reliably.
+   */
+
+  var SANS = 'font-family:Arial,Helvetica,sans-serif;';
+  var SERIF = 'font-family:Georgia,\'Times New Roman\',serif;';
+
+  /** One inline text style. */
+  function css(font, size, lineHeight, color, more) {
+    return font + ' font-size:' + size + 'px; line-height:' + lineHeight + 'px; ' +
+      'mso-line-height-rule:exactly; color:' + color + ';' + (more ? ' ' + more : '');
+  }
+
+  /** The label: the only text in capitals. */
+  function labelCss(color) {
+    return css(SANS, 12, 16, color, 'font-weight:bold; letter-spacing:1.5px; text-transform:uppercase;');
+  }
+
+  function bodyCss(color) {
+    return css(SANS, 16, 26, color);
+  }
+
+  /** The sermon summary: larger, and in serif, because it is read through. */
+  function leadCss(color) {
+    return css(SERIF, 18, 30, color);
+  }
+
+  function smallCss(color) {
+    return css(SANS, 13, 20, color);
+  }
+
+  /** Vertical space: a line of exactly `px`. */
+  function gap(px) {
+    return '<div style="height:' + px + 'px; line-height:' + px + 'px; font-size:1px; ' +
+      'mso-line-height-rule:exactly;">&nbsp;</div>';
+  }
+
+  /** The blocks that have something in them, `space` px apart. */
+  function stack(blocks, space) {
+    return blocks.filter(Boolean).join(gap(space));
+  }
+
+  /** Prose as one <div> per paragraph, `space` px apart. */
+  function prose(text, style, space) {
+    return paragraphs(text).map(function (para) {
+      return '<div style="' + style + '">' + escBr(para) + '</div>';
+    }).join(gap(space || 14));
+  }
+
+  /** Some text in a style, or nothing if there is no text. */
+  function line(text, style, cls) {
+    if (!has(text)) return '';
+    return '<div' + (cls ? ' class="' + cls + '"' : '') + ' style="' + style + '">' +
+      escBr(text) + '</div>';
+  }
+
+  function label(text, color) {
+    return line(text, labelCss(color));
+  }
+
+  /** A reference or date line: muted, and never in capitals. */
+  function meta(text, color) {
+    return line(text, css(SANS, 14, 20, color));
+  }
+
+  /** The sermon's passage, under its title: the one reference given weight. */
+  function passage(text, color) {
+    return line(text, css(SANS, 15, 22, color, 'font-weight:bold;'));
+  }
+
+  /** A label, a title and a line under it, kept close together. */
+  function headGroup(top, title, under) {
+    var out = top || '';
+    if (title) out += (out ? gap(10) : '') + title;
+    if (under) out += (out ? gap(8) : '') + under;
+    return out;
+  }
+
+  /* ── Building blocks ─────────────────────────────────────────────────── */
 
   /**
    * A full-width image. The height is deliberately left to the client: the
    * pictures are uploaded week by week and their proportions vary, so a
-   * fixed height would squash them.
+   * fixed height would squash them. On a phone it fills its cell, unless
+   * `fixed` — a small logo beside text. That one keeps its size: a picture
+   * allowed to shrink to its cell gives the cell no width of its own, and
+   * the text beside it squeezes it to nothing.
    */
-  function image(url, alt, width) {
+  function image(url, alt, width, fixed) {
     if (!has(url)) return '';
     var w = width || 600;
-    return '<img class="fluid" src="' + esc(url) + '" width="' + w + '" alt="' + esc(alt || '') +
-      '" style="display:block; width:' + w + 'px; max-width:100%; height:auto; border:0; outline:none;">';
+    return '<img' + (fixed ? '' : ' class="fluid"') + ' src="' + esc(url) + '" width="' + w +
+      '" alt="' + esc(alt || '') + '" style="display:block; width:' + w + 'px;' +
+      (fixed ? '' : ' max-width:100%;') + ' height:auto; border:0; outline:none;">';
   }
 
   /**
@@ -89,37 +209,121 @@ window.WynNewsletter = (function () {
       (attrs ? ' ' + attrs : '') + ' style="width:100%;' + (style ? ' ' + style : '') + '">';
   }
 
-  /** A "label / value" table — Food Bank details, giving accounts. */
-  function detailTable(items, opts) {
+  /** A one-pixel rule the width of its cell. */
+  function hairline(color) {
+    return tbl() +
+      '<tr><td height="1" bgcolor="' + color + '" style="height:1px; line-height:1px; font-size:0; ' +
+      'mso-line-height-rule:exactly; background-color:' + color + ';">&nbsp;</td></tr></table>';
+  }
+
+  /** A full-width row of solid colour, edge to edge of the card. */
+  function band(color, height) {
+    return '  <tr>\n    <td height="' + height + '" bgcolor="' + color + '" style="height:' + height +
+      'px; line-height:' + height + 'px; font-size:0; mso-line-height-rule:exactly; ' +
+      'background-color:' + color + ';">&nbsp;</td>\n  </tr>';
+  }
+
+  /** A row of the card with side margins `pad`; nothing if it would be empty. */
+  function row(pad, top, inner, bottom) {
+    if (!inner) return '';
+    return '  <tr>\n    <td class="pad" style="padding:' + top + ' ' + pad + ' ' + (bottom || '0') + ' ' +
+      pad + ';">' + inner + '</td>\n  </tr>';
+  }
+
+  /** A row of solid colour holding content: a masthead, a card, a footer. */
+  function panel(bg, padding, inner) {
+    return '  <tr>\n    <td bgcolor="' + bg + '" class="pad" style="background-color:' + bg +
+      '; padding:' + padding + ';">' + inner + '</td>\n  </tr>';
+  }
+
+  /** A picture the full width of the card. */
+  function bleed(top, url, alt) {
+    if (!has(url)) return '';
+    return '  <tr>\n    <td style="padding:' + top + ' 0 0 0; line-height:0;">' + image(url, alt) +
+      '</td>\n  </tr>';
+  }
+
+  /** A section's pictures that are actually there. */
+  function pictures(list) {
+    return (list || []).filter(function (img) { return img && has(img.url); });
+  }
+
+  /**
+   * "Label / value" rows — Food Bank dates, giving accounts. Ruled between
+   * rows, or `bare` when they sit in a tinted panel of their own.
+   */
+  function detailTable(items, t, bare) {
     var list = (items || []).filter(function (item) {
       return item && (has(item.k) || has(item.v));
     });
     if (!list.length) return '';
+    var pad = bare ? '6px' : '11px';
     var rows = list.map(function (item, i) {
-      var rule = (i === list.length - 1) ? opts.lastRule : opts.rule;
+      var edge = bare ? '' : 'border-top:1px solid ' + t.rule + ';' +
+        (i === list.length - 1 ? ' border-bottom:1px solid ' + t.rule + ';' : '');
       return '<tr>' +
-        '<td width="36%" valign="top" style="width:36%; padding:12px 14px 12px 0; ' +
-          rule + ' ' + opts.keyStyle + '">' + escBr(item.k) + '</td>' +
-        '<td width="64%" style="width:64%; padding:12px 0; ' +
-          rule + ' ' + opts.valueStyle + '">' + escBr(item.v) + '</td>' +
+        '<td width="34%" valign="top" style="width:34%; padding:' + pad + ' 16px ' + pad + ' 0; ' +
+          edge + ' ' + css(SANS, 13, 21, t.muted, 'font-weight:bold;') + '">' + escBr(item.k) + '</td>' +
+        '<td width="66%" valign="top" style="width:66%; padding:' + pad + ' 0; ' +
+          edge + ' ' + css(SANS, 15, 21, t.ink) + '">' + escBr(item.v) + '</td>' +
       '</tr>';
     }).join('');
-    return tbl(opts.tableStyle) + rows + '</table>';
+    return tbl() + rows + '</table>';
   }
 
-  function linkTo(url, label, style) {
-    if (!has(url) || !has(label)) return '';
-    return '<a href="' + esc(url) + '" style="' + style + '">' + esc(label) + ' &rarr;</a>';
+  /** The details in a tinted panel, with a coloured edge along the top. */
+  function tintedDetails(items, t, tint, edge) {
+    var rows = detailTable(items, t, true);
+    if (!rows) return '';
+    return tbl('background-color:' + tint + ';' + (edge ? ' border-top:3px solid ' + edge + ';' : ''),
+               'bgcolor="' + tint + '"') +
+      '<tr><td style="padding:14px 20px;">' + rows + '</td></tr></table>';
   }
 
-  function button(url, label, bg, color) {
-    if (!has(url) || !has(label)) return '';
-    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px;">' +
+  /** A verse or quotation, set off by a rule down its left side. */
+  function pullQuote(quote, ref, t) {
+    if (!has(quote)) return '';
+    return tbl() + '<tr><td style="border-left:3px solid ' + t.quoteRule + '; padding:2px 0 2px 18px;">' +
+      '<div style="' + css(SERIF, 17, 27, t.quote || t.heading, 'font-style:italic;') + '">&ldquo;' +
+      escBr(quote) + '&rdquo;</div>' +
+      (has(ref) ? gap(6) + meta(ref, t.muted) : '') +
+      '</td></tr></table>';
+  }
+
+  /** "Learn more →": a plain link at reading size, easy to tap. */
+  function moreLink(url, text, color) {
+    if (!has(url)) return '';
+    return '<div style="' + css(SANS, 15, 22, color, 'font-weight:bold;') + '">' +
+      '<a href="' + esc(url) + '" style="color:' + color + '; text-decoration:underline;">' +
+      esc(has(text) ? text : 'Learn more') + '</a>&nbsp;&rarr;</div>';
+  }
+
+  /** An announcement's words, in order: text, details, quotation, link. */
+  function itemText(item, t) {
+    return stack([
+      prose(item.body, bodyCss(t.ink), 14),
+      detailTable(item.details, t),
+      pullQuote(item.quote, item.quoteRef, t),
+      moreLink(item.linkUrl, item.linkLabel, t.link)
+    ], 22);
+  }
+
+  function button(url, text, bg, color) {
+    if (!has(url) || !has(text)) return '';
+    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0">' +
       '<tr><td bgcolor="' + bg + '" style="background-color:' + bg + '; padding:14px 26px;">' +
-      '<a href="' + esc(url) + '" style="display:block; font-family:Arial,Helvetica,sans-serif; ' +
-      'font-size:12px; line-height:16px; mso-line-height-rule:exactly; letter-spacing:1.5px; ' +
-      'text-transform:uppercase; font-weight:bold; color:' + color + '; text-decoration:none;">' +
-      esc(label) + '</a></td></tr></table>';
+      '<a href="' + esc(url) + '" style="display:block; ' +
+      css(SANS, 15, 20, color, 'font-weight:bold; text-decoration:none;') + '">' + esc(text) + '</a>' +
+      '</td></tr></table>';
+  }
+
+  /** The closing call to action: a heading, a line, and a button. */
+  function closing(c, titleStyle, textColor, buttonBg, buttonColor) {
+    return stack([
+      headGroup(line(c.footer.closingTitle, titleStyle, 'poster'),
+                line(c.footer.closingText, css(SANS, 16, 24, textColor))),
+      button(c.footer.ctaUrl, c.footer.ctaLabel, buttonBg, buttonColor)
+    ], 22);
   }
 
   /** The announcement slots that are switched on and actually have content. */
@@ -134,12 +338,54 @@ window.WynNewsletter = (function () {
     return (content.footer.links || []).filter(function (l) {
       return l && has(l.url) && has(l.label);
     }).map(function (l, i) {
-      return (i ? '&nbsp;/&nbsp;' : '') +
+      /* The plain space after the dot lets a narrow screen wrap the list. */
+      return (i ? '&nbsp;&nbsp;&middot;&nbsp; ' : '') +
         '<a href="' + esc(l.url) + '" style="color:' + color + '; text-decoration:none;">' +
         esc(l.label) + '</a>';
     }).join('');
   }
 
+  /**
+   * The sign-off: logo, name, address and links, then the small print.
+   * `f` holds the colours, and the logo's width (0 for none). On a phone
+   * the logo stacks above the words, which then have the full width.
+   */
+  function footerBlock(c, f) {
+    var links = footerLinks(c, f.links);
+    var logo = f.logo && has(c.footer.logoUrl);
+    var name = line(c.footer.orgName, css(SANS, 15, 22, f.name, 'font-weight:bold;'));
+    var address = line(c.footer.address, css(SANS, 14, 22, f.text));
+    return tbl() + '<tr>' +
+      (logo
+        ? '<td class="stack footlogo" width="' + (f.logo + 24) + '" valign="top" style="width:' +
+          (f.logo + 24) + 'px; padding-right:24px;">' +
+          image(c.footer.logoUrl, 'WynLife Church', f.logo, true) + '</td>'
+        : '') +
+      '<td class="stack" valign="top">' +
+      stack([
+        name + (name && address ? gap(4) : '') + address,
+        links ? '<div style="' + css(SANS, 14, 22, f.links, 'font-weight:bold;') + '">' + links + '</div>' : ''
+      ], 14) +
+      '</td></tr></table>' + gap(24) +
+      '<div style="' + css(SANS, 12, 18, f.legal) + '">' + escBr(c.footer.legal) +
+      ' &nbsp;<a href="' + UNSUB + '" style="color:' + f.legal + '; text-decoration:underline;">' +
+      'Unsubscribe</a></div>';
+  }
+
+  /** The masthead's contents: the logo, and the corner text over the date. */
+  function brandRow(c, logoUrl, kickerColor, dateColor) {
+    var date = longDate(c.issueDate);
+    return tbl() + '<tr>' +
+      '<td class="logo" align="left" valign="middle" width="230" style="width:230px;">' +
+      '<a href="' + esc(SITE) + '/" style="text-decoration:none;">' +
+      image(logoUrl, 'WynLife Church', 210) + '</a></td>' +
+      '<td align="right" valign="middle" style="padding-left:16px; text-align:right;">' +
+      stack([label(c.header.kicker, kickerColor),
+             date ? '<div style="' + css(SANS, 13, 18, dateColor) + '">' + esc(date) + '</div>' : ''], 4) +
+      '</td></tr></table>';
+  }
+
+  /** The service times, one cell each, side by side (stacked on a phone). */
   function timesCells(content, opts) {
     var times = (content.header.times || []).filter(function (t) {
       return has(t.label) || has(t.value);
@@ -151,17 +397,30 @@ window.WynNewsletter = (function () {
       /* Outer edges sit flush; the gutter goes between the columns. */
       var pad = opts.padY + ' ' + (i === last ? opts.edge : opts.gap) +
                 ' ' + opts.padY + ' ' + (i === 0 ? opts.edge : opts.gap);
+      var cell = line(t.label, opts.labelStyle);
+      if (has(t.value)) cell += (cell ? gap(6) : '') + line(t.value, opts.valueStyle);
+      if (has(t.detail)) cell += (cell ? gap(2) : '') + line(t.detail, opts.detailStyle);
       return '<td class="stack' + (opts.cellClass ? ' ' + opts.cellClass : '') + '" ' +
         'width="' + width + '%" valign="top" ' +
-        'style="width:' + width + '%; padding:' + pad + ';">' +
-        '<div style="' + opts.labelStyle + '">' + escBr(t.label) + '</div>' +
-        '<div style="' + opts.valueStyle + '">' + escBr(t.value) + '</div>' +
-        (has(t.detail) ? '<div style="' + opts.detailStyle + '">' + escBr(t.detail) + '</div>' : '') +
-      '</td>';
+        'style="width:' + width + '%; padding:' + pad + ';">' + cell + '</td>';
     }).join('');
   }
 
-  function shell(content, bodyBg, cardBg, inner, extraCss) {
+  /** The seasonal designs' greeting: an emblem, the words, and a verse. */
+  function greetingBlock(c, emblem, greetColor, verseColor, refColor) {
+    var h = c.header;
+    if (!has(h.greeting) && !has(h.greetingVerse)) return '';
+    return emblem + gap(14) + stack([
+      line(h.greeting, css(SERIF, 46, 52, greetColor, 'font-style:italic;'), 'greet'),
+      has(h.greetingVerse)
+        ? '<div style="' + css(SERIF, 18, 28, verseColor, 'font-style:italic;') + '">&ldquo;' +
+          escBr(h.greetingVerse) + '&rdquo;</div>' +
+          (has(h.greetingRef) ? gap(6) + meta(h.greetingRef, refColor) : '')
+        : ''
+    ], 12);
+  }
+
+  function shell(content, bodyBg, cardBg, inner) {
     return '<!DOCTYPE html>\n' +
       '<html lang="en-AU">\n<head>\n' +
       '<meta charset="utf-8">\n' +
@@ -173,18 +432,32 @@ window.WynNewsletter = (function () {
       '</o:OfficeDocumentSettings></xml>\n<![endif]-->\n' +
       '<style>\n' +
       '  @media only screen and (max-width: 620px) {\n' +
+      /* On a phone the card fills the screen, instead of a 600px page being
+         shrunk to fit it and every word with it. */
+      '    .wrap { width: 100% !important; max-width: 100% !important; }\n' +
+      '    .outer { padding: 0 !important; }\n' +
       '    .pad { padding-left: 20px !important; padding-right: 20px !important; }\n' +
-      (extraCss || '') +
+      '    td.logo { width: 150px !important; }\n' +
       '    .stack { display: block !important; width: 100% !important; padding-right: 0 !important; padding-left: 0 !important; }\n' +
+      /* td.<class> outranks .stack, so a tinted times panel keeps its inset;
+         border-box keeps that inset inside the cell's 100% width. */
+      '    td.glance { padding-left: 20px !important; padding-right: 20px !important; ' +
+      'box-sizing: border-box !important; }\n' +
+      '    .footlogo { padding-bottom: 20px !important; }\n' +
       '    .fluid { width: 100% !important; height: auto !important; }\n' +
+      '    .h1 { font-size: 28px !important; line-height: 34px !important; }\n' +
+      '    .h2 { font-size: 22px !important; line-height: 28px !important; }\n' +
+      '    .poster { font-size: 24px !important; line-height: 30px !important; }\n' +
+      '    .greet { font-size: 36px !important; line-height: 42px !important; }\n' +
       '  }\n' +
       '</style>\n</head>\n' +
-      '<body style="margin:0; padding:0; background-color:' + bodyBg + ';">\n' +
+      '<body style="margin:0; padding:0; background-color:' + bodyBg + '; ' +
+      '-webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">\n' +
       '<span style="display:none; font-size:1px; color:' + bodyBg + '; line-height:1px; max-height:0; ' +
       'max-width:0; opacity:0; overflow:hidden;">' + esc(content.preheader || '') + '</span>\n\n' +
       tbl('background-color:' + bodyBg + ';') +
-      '\n<tr>\n<td align="center" style="padding:24px 12px;">\n\n' +
-      '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" ' +
+      '\n<tr>\n<td class="outer" align="center" style="padding:24px 12px;">\n\n' +
+      '<table class="wrap" role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" ' +
       'style="width:600px; max-width:600px; background-color:' + cardBg + ';">\n' +
       inner +
       '\n</table>\n\n</td>\n</tr>\n</table>\n</body>\n</html>\n';
@@ -192,544 +465,260 @@ window.WynNewsletter = (function () {
 
   /* ── Design 1: Classic ───────────────────────────────────────────────── */
 
+  /* White page, navy masthead; each announcement a full-width picture over
+     a navy card. */
   function renderClassic(c) {
-    var KICKER = 'font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:14px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; ' +
-      'color:#2c3d63; font-weight:bold;';
-    var BODY = 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:24px; ' +
-      'mso-line-height-rule:exactly; color:#333a4a;';
-    var SERIF = 'font-family:Georgia,\'Times New Roman\',serif; font-size:17px; line-height:28px; ' +
-      'mso-line-height-rule:exactly; color:#333a4a;';
-    var CARD_BG = ['#1a2744', '#101a30', '#2c3d63', '#22304f', '#16223c'];
+    var NAVY = '#1a2744';
+    var CARD = '#ffffff';
+    var PAD = '32px';
+    var t = { ink: '#2b3242', heading: NAVY, accent: '#34508a', link: '#34508a',
+              muted: '#5d6577', rule: '#d5d9e2', quoteRule: '#34508a' };
+    /* The announcement cards are navy, so their words are reversed out. */
+    var onNavy = { ink: '#e3e7f0', heading: '#ffffff', accent: '#aebbd8', link: '#ffffff',
+                   muted: '#b9c3d9', rule: '#3a4766', quoteRule: '#6f84b8', quote: '#ffffff' };
     var out = [];
 
     /* Masthead */
-    out.push('  <tr>\n    <td bgcolor="#1a2744" style="background-color:#1a2744; padding:0;">' +
-      tbl() + '<tr>' +
-      '<td class="pad" style="padding:24px 32px 20px 32px;">' +
-      tbl() + '<tr>' +
-      '<td align="left" width="290" style="width:290px;">' +
-      '<a href="' + esc(SITE) + '/" style="text-decoration:none;">' +
-      image(c.header.bannerUrl, 'WynLife Church', 240) + '</a></td>' +
-      '<td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif; font-size:11px; ' +
-      'line-height:16px; mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; ' +
-      'color:#f4f5f8; font-weight:bold;">' + escBr(c.header.kicker) + '</td>' +
-      '</tr></table></td></tr>' +
-      '<tr><td style="height:3px; background-color:#5c6f9e; line-height:3px; font-size:0;">&nbsp;</td></tr>' +
-      '</table></td>\n  </tr>');
+    out.push(panel(NAVY, '24px ' + PAD + ' 22px ' + PAD,
+      brandRow(c, c.header.bannerUrl, '#f4f5f8', '#aab3c5')));
+    out.push(band('#5c6f9e', 3));
 
-    /* Section 1 — sermon */
-    if (has(c.sermon.imageUrl)) {
-      out.push('  <tr>\n    <td style="padding:0; line-height:0;">' +
-        image(c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title) + '</td>\n  </tr>');
-    }
-    out.push('  <tr>\n    <td class="pad" style="padding:30px 32px 0 32px;">' +
-      (has(c.sermon.kicker) ? '<div style="' + KICKER + ' padding-bottom:12px;">' +
-        escBr(c.sermon.kicker) + '</div>' : '') +
-      (has(c.sermon.title) ? '<div class="h1" style="font-family:Arial,Helvetica,sans-serif; ' +
-        'font-size:32px; line-height:36px; mso-line-height-rule:exactly; letter-spacing:-0.8px; ' +
-        'color:#1a2744; font-weight:bold;">' + escBr(c.sermon.title) + '</div>' : '') +
-      (has(c.sermon.reference) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:14px; ' +
-        'line-height:20px; mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; ' +
-        'color:#2c3d63; font-weight:bold; padding-top:12px;">' + escBr(c.sermon.reference) + '</div>' : '') +
-      prose(c.sermon.body, SERIF + ' padding-top:20px;', 16) +
-      '</td>\n  </tr>');
+    /* Section 1 — sermon: the picture, then the headline and summary */
+    out.push(bleed('0', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
+    out.push(row(PAD, '32px', headGroup(
+      label(c.sermon.kicker, t.accent),
+      line(c.sermon.title, css(SANS, 30, 36, NAVY, 'font-weight:bold; letter-spacing:-0.5px;'), 'h1'),
+      passage(c.sermon.reference, t.accent))));
+    out.push(row(PAD, '20px', prose(c.sermon.body, leadCss(t.ink), 16)));
 
     /* At a glance */
     var glance = timesCells(c, {
       padY: '16px', gap: '16px', edge: '0',
-      labelStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:14px; ' +
-        'mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; ' +
-        'color:#6c7488; font-weight:bold;',
-      valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:21px; line-height:27px; ' +
-        'mso-line-height-rule:exactly; color:#1a2744; font-weight:bold; padding-top:5px;',
-      detailStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:19px; ' +
-        'mso-line-height-rule:exactly; color:#4d5567; padding-top:3px;'
+      labelStyle: labelCss(t.muted),
+      valueStyle: css(SANS, 22, 28, NAVY, 'font-weight:bold;'),
+      detailStyle: css(SANS, 14, 20, t.muted)
     });
     if (glance) {
-      out.push('  <tr>\n    <td class="pad" style="padding:28px 32px 0 32px;">' +
-        tbl('border-top:2px solid #1a2744; border-bottom:2px solid #1a2744;') + '<tr>' + glance +
-        '</tr></table></td>\n  </tr>');
+      out.push(row(PAD, '32px', tbl('border-top:1px solid ' + t.rule + '; border-bottom:1px solid ' +
+        t.rule + ';') + '<tr>' + glance + '</tr></table>'));
     }
 
-    /* Sections 2–6 — announcements, as colour-blocked cards */
+    /* Sections 2–6 — a picture over a navy card, with white between cards */
     var live = liveSections(c);
-    if (live.length) {
-      out.push('  <tr>\n    <td class="pad" style="padding:30px 32px 16px 32px;">' +
-        '<div style="' + KICKER + '">' + esc(c.announcementsLabel || 'What&rsquo;s On') + '</div>' +
-        '</td>\n  </tr>');
-    }
+    if (live.length) out.push(row(PAD, '40px', label(c.announcementsLabel, t.accent), '16px'));
     live.forEach(function (item, i) {
-      var bg = CARD_BG[i % CARD_BG.length];
-      if (has(item.imageUrl)) {
-        out.push('  <tr>\n    <td style="padding:0; line-height:0;">' +
-          image(item.imageUrl, item.imageAlt || item.title) + '</td>\n  </tr>');
-      }
-      var body =
-        (has(item.label) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; ' +
-          'line-height:14px; mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; ' +
-          'color:#a8b6d6; font-weight:bold; padding-bottom:8px;">' + escBr(item.label) + '</div>' : '') +
-        (has(item.title) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:19px; ' +
-          'line-height:25px; mso-line-height-rule:exactly; color:#ffffff; font-weight:bold;">' +
-          escBr(item.title) + '</div>' : '') +
-        prose(item.body, 'font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:22px; ' +
-          'mso-line-height-rule:exactly; color:#dfe3ec; padding-top:8px;', 12) +
-        detailTable(item.details, {
-          tableStyle: 'margin-top:16px;',
-          rule: 'border-bottom:1px solid rgba(255,255,255,0.22);',
-          lastRule: 'border-bottom:1px solid rgba(255,255,255,0.22);',
-          keyStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:16px; ' +
-            'mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; color:#a8b6d6;',
-          valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; ' +
-            'mso-line-height-rule:exactly; color:#ffffff;'
-        }) +
-        (has(item.quote) ? '<div style="font-family:Georgia,\'Times New Roman\',serif; font-size:15px; ' +
-          'line-height:24px; mso-line-height-rule:exactly; color:#ffffff; padding-top:14px;">&ldquo;' +
-          escBr(item.quote) + '&rdquo;' +
-          (has(item.quoteRef) ? ' <span style="font-family:Arial,Helvetica,sans-serif; font-size:11px; ' +
-            'letter-spacing:1.5px; text-transform:uppercase; font-weight:bold;">' +
-            escBr(item.quoteRef) + '</span>' : '') + '</div>' : '') +
-        (has(item.linkUrl) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; ' +
-          'line-height:16px; mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; ' +
-          'font-weight:bold; padding-top:16px;">' +
-          linkTo(item.linkUrl, item.linkLabel || 'Learn more',
-                 'color:#ffffff; text-decoration:underline;') + '</div>' : '');
-      out.push('  <tr>\n    <td bgcolor="' + bg + '" class="pad" style="background-color:' + bg +
-        '; padding:22px 32px;">' + body + '</td>\n  </tr>');
+      if (i) out.push(band(CARD, 20));
+      out.push(bleed('0', item.imageUrl, item.imageAlt || item.title));
+      var words = stack([
+        headGroup(label(item.label, onNavy.accent),
+                  line(item.title, css(SANS, 22, 28, '#ffffff', 'font-weight:bold;'), 'h2')),
+        itemText(item, onNavy)
+      ], 14);
+      if (words) out.push(panel(NAVY, '26px ' + PAD + ' 30px ' + PAD, words));
     });
 
     /* Section 7 — giving */
     if (c.giving.enabled !== false) {
-      if (has(c.giving.imageUrl)) {
-        out.push('  <tr>\n    <td style="padding:34px 0 0 0; line-height:0;">' +
-          image(c.giving.imageUrl, c.giving.imageAlt || 'Giving') + '</td>\n  </tr>');
-      }
-      out.push('  <tr>\n    <td class="pad" style="padding:26px 32px 0 32px;">' +
-        '<div style="' + KICKER + ' padding-bottom:12px;">' + escBr(c.giving.label) + '</div>' +
-        prose(c.giving.intro, BODY, 12) +
-        detailTable(c.giving.rows, {
-          tableStyle: 'border-top:1px solid #c4c8d2; margin-top:16px;',
-          rule: 'border-bottom:1px solid #c4c8d2;',
-          lastRule: 'border-bottom:2px solid #1a2744;',
-          keyStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:16px; ' +
-            'mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; ' +
-            'color:#6c7488; font-weight:bold;',
-          valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; ' +
-            'mso-line-height-rule:exactly; color:#1a2744;'
-        }) +
-        prose(c.giving.note, 'font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-          'mso-line-height-rule:exactly; color:#4d5567; padding-top:14px;', 8) +
-        '</td>\n  </tr>');
+      out.push(bleed('40px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
+      out.push(row(PAD, '28px', stack([
+        headGroup(label(c.giving.label, t.accent), prose(c.giving.intro, bodyCss(t.ink), 14)),
+        detailTable(c.giving.rows, t),
+        prose(c.giving.note, smallCss(t.muted), 8)
+      ], 18)));
     }
 
     /* Section 8 — child safety */
     if (c.childSafe.enabled !== false) {
-      out.push('  <tr>\n    <td class="pad" style="padding:34px 32px 16px 32px;">' +
-        '<div style="' + KICKER + '">' + escBr(c.childSafe.label) + '</div></td>\n  </tr>');
-      (c.childSafe.images || []).forEach(function (img) {
-        if (!has(img.url)) return;
-        out.push('  <tr>\n    <td style="padding:0; line-height:0;">' +
-          image(img.url, img.alt) + '</td>\n  </tr>');
+      out.push(row(PAD, '40px', headGroup(label(c.childSafe.label, t.accent),
+        prose(c.childSafe.body, bodyCss(t.ink), 14))));
+      pictures(c.childSafe.images).forEach(function (img, i) {
+        out.push(bleed(i ? '0' : '24px', img.url, img.alt));
       });
-      out.push('  <tr>\n    <td class="pad" style="padding:20px 32px 0 32px;">' +
-        prose(c.childSafe.body, BODY, 12) + '</td>\n  </tr>');
     }
 
-    /* Footer */
-    if (has(c.footer.closingImageUrl)) {
-      out.push('  <tr>\n    <td style="padding:34px 0 0 0; line-height:0;">' +
-        image(c.footer.closingImageUrl, c.footer.closingImageAlt) + '</td>\n  </tr>');
-    }
+    /* Closing and footer */
+    out.push(band(CARD, 40));
+    out.push(bleed('0', c.footer.closingImageUrl, c.footer.closingImageAlt));
     if (has(c.footer.closingTitle) || has(c.footer.ctaUrl)) {
-      out.push('  <tr>\n    <td bgcolor="#1a2744" class="pad" style="background-color:#1a2744; padding:32px;">' +
-        '<div class="poster" style="font-family:Arial,Helvetica,sans-serif; font-size:30px; ' +
-        'line-height:34px; mso-line-height-rule:exactly; letter-spacing:-0.6px; color:#ffffff; ' +
-        'font-weight:bold;">' + escBr(c.footer.closingTitle) + '</div>' +
-        (has(c.footer.closingText) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:14px; ' +
-          'line-height:22px; mso-line-height-rule:exactly; color:#ffffff; padding-top:12px;">' +
-          escBr(c.footer.closingText) + '</div>' : '') +
-        button(c.footer.ctaUrl, c.footer.ctaLabel, '#f4f5f8', '#1a2744') +
-        '</td>\n  </tr>');
+      out.push(panel(NAVY, '32px ' + PAD, closing(c,
+        css(SANS, 28, 34, '#ffffff', 'font-weight:bold; letter-spacing:-0.4px;'),
+        '#dfe3ec', '#ffffff', NAVY)));
+      out.push(band('#2c3a5c', 1));
     }
-    out.push('  <tr>\n    <td bgcolor="#1a2744" style="background-color:#1a2744; padding:0;">' +
-      tbl() + '<tr>' +
-      '<td class="pad" style="padding:30px 32px 24px 32px;">' +
-      tbl() + '<tr>' +
-      (has(c.footer.logoUrl)
-        ? '<td width="141" valign="top" style="width:141px; padding-right:20px;">' +
-          image(c.footer.logoUrl, 'WynLife Church', 121) + '</td>'
-        : '') +
-      '<td valign="top">' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:22px; ' +
-      'mso-line-height-rule:exactly; color:#f4f5f8; font-weight:bold;">' + escBr(c.footer.orgName) + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-      'mso-line-height-rule:exactly; color:#b0b6c4; padding-top:4px;">' + escBr(c.footer.address) + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:12px; line-height:18px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:1px; text-transform:uppercase; font-weight:bold; ' +
-      'padding-top:14px;">' + footerLinks(c, '#f4f5f8') + '</div>' +
-      '</td></tr></table>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:18px; ' +
-      'mso-line-height-rule:exactly; color:#868da0; padding-top:22px;">' + escBr(c.footer.legal) +
-      ' &nbsp;<a href="' + UNSUB + '" style="color:#868da0; text-decoration:underline;">Unsubscribe</a></div>' +
-      '</td></tr></table></td>\n  </tr>');
+    out.push(panel(NAVY, '30px ' + PAD + ' 28px ' + PAD, footerBlock(c, {
+      logo: 80, name: '#ffffff', text: '#c3cce0', links: '#ffffff', legal: '#aab3c5'
+    })));
 
-    return shell(c, '#dfe1e7', '#f4f5f8', out.join('\n'),
-      '    .h1 { font-size: 26px !important; line-height: 30px !important; }\n' +
-      '    .poster { font-size: 24px !important; line-height: 28px !important; }\n');
+    return shell(c, '#e4e7ee', CARD, out.filter(Boolean).join('\n'));
   }
 
   /* ── Design 2: Dark ──────────────────────────────────────────────────── */
 
+  /* Navy throughout, large display headings, sections divided by quiet
+     rules; the closing card flips to white. */
   function renderDark(c) {
-    var KICKER = 'font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:14px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:2.5px; text-transform:uppercase; color:#8fa2cc;';
-    var BODY = 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:25px; ' +
-      'mso-line-height-rule:exactly; color:#d7dfef;';
-    var H2 = 'font-family:Arial,Helvetica,sans-serif; font-size:28px; line-height:32px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:-0.6px; color:#ffffff; font-weight:bold;';
-    var RULE = 'border-top:1px solid #3d4d75;';
+    var NAVY = '#1a2744';
+    var PAD = '32px';
+    var t = { ink: '#dde3f0', heading: '#ffffff', accent: '#a9b9de', link: '#ffffff',
+              muted: '#aab5cc', rule: '#33426a', quoteRule: '#6f84b8', quote: '#ffffff' };
+    var H2 = css(SANS, 26, 32, '#ffffff', 'font-weight:bold; letter-spacing:-0.5px;');
     var out = [];
 
-    /* Masthead */
-    out.push('  <tr>\n    <td class="pad" style="padding:26px 30px 22px 30px;">' +
-      tbl() + '<tr>' +
-      '<td align="left" width="260" style="width:260px;">' +
-      '<a href="' + esc(SITE) + '/" style="text-decoration:none;">' +
-      image(c.header.bannerUrl, 'WynLife Church', 220) + '</a></td>' +
-      '<td align="right" valign="middle" style="' + KICKER + ' line-height:16px;">' +
-      escBr(c.header.kicker) + '</td>' +
-      '</tr></table></td>\n  </tr>');
-
-    /* Section 1 — sermon: image first, then a large display headline */
-    if (has(c.sermon.imageUrl)) {
-      out.push('  <tr>\n    <td style="padding:0; line-height:0;">' +
-        image(c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title) + '</td>\n  </tr>');
+    function section(top, head) {
+      return row(PAD, top, hairline(t.rule) + gap(32) + head);
     }
-    out.push('  <tr>\n    <td class="pad" style="padding:30px 30px 0 30px;">' +
-      (has(c.sermon.kicker) ? '<div style="' + KICKER + ' padding-bottom:14px;">' +
-        escBr(c.sermon.kicker) +
-        (has(c.sermon.reference) ? ' &middot; ' + escBr(c.sermon.reference) : '') + '</div>' : '') +
-      (has(c.sermon.title) ? '<div class="h1" style="font-family:Arial,Helvetica,sans-serif; ' +
-        'font-size:42px; line-height:44px; mso-line-height-rule:exactly; letter-spacing:-1.4px; ' +
-        'color:#ffffff; font-weight:bold;">' + escBr(c.sermon.title) + '</div>' : '') +
-      prose(c.sermon.body, 'font-family:Georgia,\'Times New Roman\',serif; font-size:17px; ' +
-        'line-height:29px; mso-line-height-rule:exactly; color:#d7dfef; padding-top:22px;', 16) +
-      '</td>\n  </tr>');
 
-    /* Times strip */
+    /* Masthead */
+    out.push(row(PAD, '26px', brandRow(c, c.header.bannerUrl, t.accent, t.muted), '22px'));
+
+    /* Section 1 — sermon: the picture, then a large display headline */
+    out.push(bleed('0', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
+    out.push(row(PAD, '32px', headGroup(
+      label(c.sermon.kicker, t.accent),
+      line(c.sermon.title, css(SANS, 40, 44, '#ffffff', 'font-weight:bold; letter-spacing:-1.2px;'), 'h1'),
+      passage(c.sermon.reference, t.accent))));
+    out.push(row(PAD, '22px', prose(c.sermon.body, leadCss(t.ink), 16)));
+
+    /* Times */
     var glance = timesCells(c, {
       padY: '18px', gap: '14px', edge: '0',
-      labelStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:14px; ' +
-        'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; color:#8fa2cc;',
-      valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:24px; line-height:30px; ' +
-        'mso-line-height-rule:exactly; color:#ffffff; font-weight:bold; padding-top:6px;',
-      detailStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:19px; ' +
-        'mso-line-height-rule:exactly; color:#b9c5dd; padding-top:3px;'
+      labelStyle: labelCss(t.accent),
+      valueStyle: css(SANS, 24, 30, '#ffffff', 'font-weight:bold;'),
+      detailStyle: css(SANS, 14, 20, t.muted)
     });
     if (glance) {
-      out.push('  <tr>\n    <td class="pad" style="padding:28px 30px 0 30px;">' +
-        tbl('border-top:1px solid #3d4d75; border-bottom:1px solid #3d4d75;') + '<tr>' + glance +
-        '</tr></table></td>\n  </tr>');
+      out.push(row(PAD, '32px', tbl('border-top:1px solid ' + t.rule + '; border-bottom:1px solid ' +
+        t.rule + ';') + '<tr>' + glance + '</tr></table>'));
     }
 
-    /* Sections 2–6 — heading, then image, then copy */
+    /* Sections 2–6 — the heading, the picture, then the words */
     liveSections(c).forEach(function (item) {
-      out.push('  <tr>\n    <td class="pad" style="padding:32px 30px 20px 30px;">' +
-        (has(item.label) ? '<div style="' + KICKER + ' padding-bottom:10px;">' +
-          escBr(item.label) + '</div>' : '') +
-        (has(item.title) ? '<div class="h2" style="' + H2 + '">' + escBr(item.title) + '</div>' : '') +
-        '</td>\n  </tr>');
-      if (has(item.imageUrl)) {
-        out.push('  <tr>\n    <td style="padding:0; line-height:0;">' +
-          image(item.imageUrl, item.imageAlt || item.title) + '</td>\n  </tr>');
-      }
-      out.push('  <tr>\n    <td class="pad" style="padding:20px 30px 0 30px;">' +
-        prose(item.body, BODY, 12) +
-        detailTable(item.details, {
-          tableStyle: 'margin-top:16px;',
-          rule: RULE,
-          lastRule: RULE + ' border-bottom:1px solid #3d4d75;',
-          keyStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:15px; ' +
-            'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; color:#8fa2cc;',
-          valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; ' +
-            'mso-line-height-rule:exactly; color:#ffffff;'
-        }) +
-        (has(item.quote) ? '<div style="font-family:Georgia,\'Times New Roman\',serif; font-size:17px; ' +
-          'line-height:28px; mso-line-height-rule:exactly; color:#ffffff; padding-top:16px;">&ldquo;' +
-          escBr(item.quote) + '&rdquo;</div>' : '') +
-        (has(item.quoteRef) || has(item.linkUrl)
-          ? '<div style="' + KICKER + ' padding-top:10px;">' + escBr(item.quoteRef) +
-            (has(item.quoteRef) && has(item.linkUrl) ? ' &nbsp;&middot;&nbsp; ' : '') +
-            linkTo(item.linkUrl, item.linkLabel || 'Learn more',
-                   'color:#ffffff; text-decoration:underline;') + '</div>'
-          : '') +
-        '</td>\n  </tr>');
+      out.push(section('40px', headGroup(label(item.label, t.accent), line(item.title, H2, 'h2'))));
+      out.push(bleed('20px', item.imageUrl, item.imageAlt || item.title));
+      out.push(row(PAD, '20px', itemText(item, t)));
     });
 
     /* Section 7 — giving */
     if (c.giving.enabled !== false) {
-      if (has(c.giving.imageUrl)) {
-        out.push('  <tr>\n    <td style="padding:34px 0 0 0; line-height:0;">' +
-          image(c.giving.imageUrl, c.giving.imageAlt || 'Giving') + '</td>\n  </tr>');
-      }
-      out.push('  <tr>\n    <td class="pad" style="padding:26px 30px 0 30px;">' +
-        '<div style="' + KICKER + ' padding-bottom:10px;">' + escBr(c.giving.label) + '</div>' +
-        prose(c.giving.intro, BODY, 12) +
-        detailTable(c.giving.rows, {
-          tableStyle: 'margin-top:16px;',
-          rule: RULE,
-          lastRule: RULE + ' border-bottom:1px solid #3d4d75;',
-          keyStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:15px; ' +
-            'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; color:#8fa2cc;',
-          valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; ' +
-            'mso-line-height-rule:exactly; color:#ffffff;'
-        }) +
-        prose(c.giving.note, 'font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-          'mso-line-height-rule:exactly; color:#b9c5dd; padding-top:14px;', 8) +
-        '</td>\n  </tr>');
+      out.push(section('40px', label(c.giving.label, t.accent)));
+      out.push(bleed('20px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
+      out.push(row(PAD, '20px', stack([
+        prose(c.giving.intro, bodyCss(t.ink), 14),
+        detailTable(c.giving.rows, t),
+        prose(c.giving.note, smallCss(t.muted), 8)
+      ], 18)));
     }
 
     /* Section 8 — child safety */
     if (c.childSafe.enabled !== false) {
-      out.push('  <tr>\n    <td class="pad" style="padding:34px 30px 18px 30px;">' +
-        '<div style="' + KICKER + '">' + escBr(c.childSafe.label) + '</div></td>\n  </tr>');
-      (c.childSafe.images || []).forEach(function (img) {
-        if (!has(img.url)) return;
-        out.push('  <tr>\n    <td style="padding:0; line-height:0;">' +
-          image(img.url, img.alt) + '</td>\n  </tr>');
+      out.push(section('40px', headGroup(label(c.childSafe.label, t.accent),
+        prose(c.childSafe.body, bodyCss(t.ink), 14))));
+      pictures(c.childSafe.images).forEach(function (img, i) {
+        out.push(bleed(i ? '0' : '24px', img.url, img.alt));
       });
-      out.push('  <tr>\n    <td class="pad" style="padding:20px 30px 0 30px;">' +
-        prose(c.childSafe.body, BODY, 12) + '</td>\n  </tr>');
     }
 
-    /* Footer — the closing card flips to white for contrast */
-    if (has(c.footer.closingImageUrl)) {
-      out.push('  <tr>\n    <td style="padding:34px 0 0 0; line-height:0;">' +
-        image(c.footer.closingImageUrl, c.footer.closingImageAlt) + '</td>\n  </tr>');
-    }
+    /* Closing — the card flips to white for contrast — and footer */
+    out.push(band(NAVY, 40));
+    out.push(bleed('0', c.footer.closingImageUrl, c.footer.closingImageAlt));
     if (has(c.footer.closingTitle) || has(c.footer.ctaUrl)) {
-      out.push('  <tr>\n    <td bgcolor="#ffffff" class="pad" style="background-color:#ffffff; padding:34px 30px;">' +
-        '<div class="h2" style="font-family:Arial,Helvetica,sans-serif; font-size:32px; line-height:36px; ' +
-        'mso-line-height-rule:exactly; letter-spacing:-0.8px; color:#1a2744; font-weight:bold;">' +
-        escBr(c.footer.closingTitle) + '</div>' +
-        (has(c.footer.closingText) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:15px; ' +
-          'line-height:24px; mso-line-height-rule:exactly; color:#4d5567; padding-top:12px;">' +
-          escBr(c.footer.closingText) + '</div>' : '') +
-        button(c.footer.ctaUrl, c.footer.ctaLabel, '#1a2744', '#ffffff') +
-        '</td>\n  </tr>');
+      out.push(panel('#ffffff', '34px ' + PAD, closing(c,
+        css(SANS, 30, 36, NAVY, 'font-weight:bold; letter-spacing:-0.6px;'),
+        '#4d5567', NAVY, '#ffffff')));
     }
-    out.push('  <tr>\n    <td class="pad" style="padding:30px 30px 32px 30px;">' +
-      tbl() + '<tr>' +
-      (has(c.footer.logoUrl)
-        ? '<td width="100" valign="top" style="width:100px; padding-right:20px;">' +
-          image(c.footer.logoUrl, 'WynLife Church', 80) + '</td>'
-        : '') +
-      '<td valign="top">' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:22px; ' +
-      'mso-line-height-rule:exactly; color:#ffffff; font-weight:bold;">' + escBr(c.footer.orgName) + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-      'mso-line-height-rule:exactly; color:#b9c5dd; padding-top:4px;">' + escBr(c.footer.address) + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:18px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; padding-top:14px;">' +
-      footerLinks(c, '#ffffff') + '</div>' +
-      '</td></tr></table>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:18px; ' +
-      'mso-line-height-rule:exactly; color:#8fa2cc; padding-top:22px;">' + escBr(c.footer.legal) +
-      ' &nbsp;<a href="' + UNSUB + '" style="color:#8fa2cc; text-decoration:underline;">Unsubscribe</a></div>' +
-      '</td>\n  </tr>');
+    out.push(row(PAD, '32px', footerBlock(c, {
+      logo: 80, name: '#ffffff', text: '#c3cce0', links: '#ffffff', legal: '#9aa8c8'
+    }), '32px'));
 
-    return shell(c, '#0e1526', '#1a2744', out.join('\n'),
-      '    .h1 { font-size: 32px !important; line-height: 34px !important; }\n' +
-      '    .h2 { font-size: 24px !important; line-height: 28px !important; }\n');
+    return shell(c, '#0e1526', NAVY, out.filter(Boolean).join('\n'));
   }
 
   /* ── Design 3: Editorial ─────────────────────────────────────────────── */
 
+  /* Warm paper, serif headings, pictures inset, sections ruled off. */
   function renderEditorial(c) {
     var PAD = '34px';
-    var KICKER = 'font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:14px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:2.5px; text-transform:uppercase; color:#535b70;';
-    var BODY = 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:25px; ' +
-      'mso-line-height-rule:exactly; color:#333a4a;';
-    var H2 = 'font-family:Georgia,\'Times New Roman\',serif; font-size:26px; line-height:32px; ' +
-      'mso-line-height-rule:exactly; color:#1a2744; font-weight:bold;';
     var IMG_W = 532;
+    var NAVY = '#1a2744';
+    var TINT = '#eeebe4';
+    var t = { ink: '#333a4a', heading: NAVY, accent: '#2c3d63', link: '#2c3d63',
+              muted: '#5f6779', rule: '#c9ccd4', quoteRule: '#2c3d63' };
+    var H2 = css(SERIF, 26, 32, NAVY, 'font-weight:bold;');
     var out = [];
 
-    function hairline(color) {
-      return tbl() +
-        '<tr><td height="1" bgcolor="' + color + '" style="height:1px; line-height:1px; font-size:0; ' +
-        'mso-line-height-rule:exactly; background-color:' + color + ';">&nbsp;</td></tr></table>';
+    function inset(top, url, alt) {
+      return has(url) ? row(PAD, top, image(url, alt, IMG_W)) : '';
+    }
+    function section(top, head) {
+      return row(PAD, top, hairline(t.rule) + gap(28) + head);
     }
 
-    /* Masthead */
-    out.push('  <tr>\n    <td class="pad" style="padding:30px ' + PAD + ' 0 ' + PAD + ';">' +
-      tbl() + '<tr>' +
-      '<td align="left" valign="middle" width="230" style="width:230px;">' +
-      '<a href="' + esc(SITE) + '/" style="text-decoration:none;">' +
-      image(c.header.logoDarkUrl || c.header.bannerUrl, 'WynLife Church', 200) + '</a></td>' +
-      '<td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif; font-size:11px; ' +
-      'line-height:17px; mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; ' +
-      'color:#535b70;">' + escBr(c.header.kicker) + '</td>' +
-      '</tr></table></td>\n  </tr>');
+    /* Masthead, ruled off */
+    out.push(row(PAD, '30px',
+      brandRow(c, c.header.logoDarkUrl || c.header.bannerUrl, t.muted, t.muted) +
+      gap(22) + hairline(NAVY)));
 
-    var live = liveSections(c);
+    /* Section 1 — sermon: headline, picture, then serif copy */
+    out.push(row(PAD, '32px', headGroup(
+      label(c.sermon.kicker, t.accent),
+      line(c.sermon.title, css(SERIF, 36, 42, NAVY, 'font-weight:bold;'), 'h1'),
+      passage(c.sermon.reference, t.accent))));
+    out.push(inset('24px', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
+    out.push(row(PAD, '24px', prose(c.sermon.body, leadCss(t.ink), 16)));
 
-    /* Section 1 — sermon: headline, then image, then serif copy */
-    out.push('  <tr>\n    <td class="pad" style="padding:32px ' + PAD + ' 0 ' + PAD + ';">' +
-      (has(c.sermon.kicker) ? '<div style="' + KICKER + ' padding-bottom:10px;">' +
-        escBr(c.sermon.kicker) + '</div>' : '') +
-      (has(c.sermon.title) ? '<div class="h1" style="font-family:Georgia,\'Times New Roman\',serif; ' +
-        'font-size:36px; line-height:42px; mso-line-height-rule:exactly; color:#1a2744; ' +
-        'font-weight:bold;">' + escBr(c.sermon.title) + '</div>' : '') +
-      (has(c.sermon.reference) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:12px; ' +
-        'line-height:18px; mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; ' +
-        'color:#2c3d63; font-weight:bold; padding-top:12px;">' + escBr(c.sermon.reference) + '</div>' : '') +
-      '</td>\n  </tr>');
-    if (has(c.sermon.imageUrl)) {
-      out.push('  <tr>\n    <td class="pad" style="padding:22px ' + PAD + ' 0 ' + PAD + ';">' +
-        image(c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title, IMG_W) + '</td>\n  </tr>');
-    }
-    out.push('  <tr>\n    <td class="pad" style="padding:22px ' + PAD + ' 0 ' + PAD + ';">' +
-      prose(c.sermon.body, 'font-family:Georgia,\'Times New Roman\',serif; font-size:17px; ' +
-        'line-height:29px; mso-line-height-rule:exactly; color:#333a4a;', 16) +
-      '</td>\n  </tr>');
-
-    /* Times — a tinted block rather than a rule */
+    /* Times — a tinted panel */
     var glance = timesCells(c, {
       padY: '18px', gap: '14px', edge: '20px', cellClass: 'glance',
-      labelStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:14px; ' +
-        'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; color:#535b70;',
-      valueStyle: 'font-family:Georgia,\'Times New Roman\',serif; font-size:22px; line-height:28px; ' +
-        'mso-line-height-rule:exactly; color:#1a2744; font-weight:bold; padding-top:5px;',
-      detailStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:19px; ' +
-        'mso-line-height-rule:exactly; color:#4d5567; padding-top:3px;'
+      labelStyle: labelCss(t.muted),
+      valueStyle: css(SERIF, 22, 28, NAVY, 'font-weight:bold;'),
+      detailStyle: css(SANS, 14, 20, t.muted)
     });
     if (glance) {
-      out.push('  <tr>\n    <td class="pad" style="padding:26px ' + PAD + ' 0 ' + PAD + ';">' +
-        tbl('background-color:#eeebe4;', 'bgcolor="#eeebe4"') + '<tr>' + glance + '</tr></table>' +
-        '</td>\n  </tr>');
+      out.push(row(PAD, '32px', tbl('background-color:' + TINT + ';', 'bgcolor="' + TINT + '"') +
+        '<tr>' + glance + '</tr></table>'));
     }
 
     /* Sections 2–6 */
-    live.forEach(function (item) {
-      out.push('  <tr>\n    <td class="pad" style="padding:30px ' + PAD + ' 0 ' + PAD + ';">' +
-        hairline('#c4c8d2') +
-        '<div style="' + KICKER + ' padding:22px 0 10px 0;">' +
-        escBr(item.label || item.title) + '</div>' +
-        (has(item.title) ? '<div style="' + H2 + '">' + escBr(item.title) + '</div>' : '') +
-        prose(item.body, BODY + ' padding-top:12px;', 12) +
-        '</td>\n  </tr>');
-      if (has(item.imageUrl)) {
-        out.push('  <tr>\n    <td class="pad" style="padding:20px ' + PAD + ' 0 ' + PAD + ';">' +
-          image(item.imageUrl, item.imageAlt || item.title, IMG_W) + '</td>\n  </tr>');
-      }
-      var tail =
-        detailTable(item.details, {
-          tableStyle: '',
-          rule: 'border-top:1px solid #c4c8d2;',
-          lastRule: 'border-top:1px solid #c4c8d2; border-bottom:1px solid #c4c8d2;',
-          keyStyle: KICKER + ' letter-spacing:2px;',
-          valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; ' +
-            'mso-line-height-rule:exactly; color:#1a2744;'
-        }) +
-        (has(item.quote) ? '<div style="font-family:Georgia,\'Times New Roman\',serif; font-size:17px; ' +
-          'line-height:28px; mso-line-height-rule:exactly; color:#1a2744; padding-top:18px;">&ldquo;' +
-          escBr(item.quote) + '&rdquo;</div>' : '') +
-        (has(item.quoteRef) || has(item.linkUrl)
-          ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:10px; line-height:14px; ' +
-            'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; color:#2c3d63; ' +
-            'font-weight:bold; padding-top:10px;">' + escBr(item.quoteRef) +
-            (has(item.quoteRef) && has(item.linkUrl) ? ' &nbsp;&middot;&nbsp; ' : '') +
-            linkTo(item.linkUrl, item.linkLabel || 'Learn more',
-                   'color:#2c3d63; text-decoration:underline;') + '</div>'
-          : '');
-      if (tail) {
-        out.push('  <tr>\n    <td class="pad" style="padding:22px ' + PAD + ' 0 ' + PAD + ';">' +
-          tail + '</td>\n  </tr>');
-      }
+    liveSections(c).forEach(function (item) {
+      out.push(section('40px', headGroup(label(item.label, t.accent), line(item.title, H2, 'h2'))));
+      out.push(inset('20px', item.imageUrl, item.imageAlt || item.title));
+      out.push(row(PAD, '20px', itemText(item, t)));
     });
 
     /* Section 7 — giving */
     if (c.giving.enabled !== false) {
-      out.push('  <tr>\n    <td class="pad" style="padding:30px ' + PAD + ' 0 ' + PAD + ';">' +
-        hairline('#c4c8d2') +
-        '<div style="' + KICKER + ' padding:22px 0 10px 0;">' +
-        escBr(c.giving.label) + '</div>' +
-        (has(c.giving.title) ? '<div style="' + H2 + '">' + escBr(c.giving.title) + '</div>' : '') +
-        prose(c.giving.intro, BODY + ' padding-top:12px;', 12) +
-        '</td>\n  </tr>');
-      var givingRows = detailTable(c.giving.rows, {
-        tableStyle: '',
-        rule: '',
-        lastRule: '',
-        keyStyle: KICKER + ' letter-spacing:2px;',
-        valueStyle: 'font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; ' +
-          'mso-line-height-rule:exactly; color:#1a2744;'
-      });
-      out.push('  <tr>\n    <td class="pad" style="padding:18px ' + PAD + ' 0 ' + PAD + ';">' +
-        (givingRows
-          ? tbl('background-color:#eeebe4;', 'bgcolor="#eeebe4"') +
-            '<tr><td style="padding:20px;">' + givingRows + '</td></tr></table>'
-          : '') +
-        prose(c.giving.note, 'font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-          'mso-line-height-rule:exactly; color:#4d5567; padding-top:12px;', 8) +
-        '</td>\n  </tr>');
-      if (has(c.giving.imageUrl)) {
-        out.push('  <tr>\n    <td class="pad" style="padding:20px ' + PAD + ' 0 ' + PAD + ';">' +
-          image(c.giving.imageUrl, c.giving.imageAlt || 'Giving', IMG_W) + '</td>\n  </tr>');
-      }
+      out.push(section('40px', stack([
+        headGroup(label(c.giving.label, t.accent), line(c.giving.title, H2, 'h2')),
+        prose(c.giving.intro, bodyCss(t.ink), 14)
+      ], 14)));
+      out.push(row(PAD, '20px', stack([
+        tintedDetails(c.giving.rows, t, TINT, ''),
+        prose(c.giving.note, smallCss(t.muted), 8)
+      ], 14)));
+      out.push(inset('24px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
     }
 
     /* Section 8 — child safety */
     if (c.childSafe.enabled !== false) {
-      out.push('  <tr>\n    <td class="pad" style="padding:30px ' + PAD + ' 0 ' + PAD + ';">' +
-        hairline('#c4c8d2') +
-        '<div style="' + KICKER + ' padding:22px 0 10px 0;">' +
-        escBr(c.childSafe.label) + '</div>' +
-        prose(c.childSafe.body, BODY, 12) + '</td>\n  </tr>');
-      (c.childSafe.images || []).forEach(function (img, i) {
-        if (!has(img.url)) return;
-        out.push('  <tr>\n    <td class="pad" style="padding:' + (i ? '12px' : '18px') + ' ' +
-          PAD + ' 0 ' + PAD + ';">' + image(img.url, img.alt, IMG_W) + '</td>\n  </tr>');
+      out.push(section('40px', headGroup(label(c.childSafe.label, t.accent),
+        prose(c.childSafe.body, bodyCss(t.ink), 14))));
+      pictures(c.childSafe.images).forEach(function (img, i) {
+        out.push(inset(i ? '12px' : '20px', img.url, img.alt));
       });
     }
 
-    /* Footer */
-    if (has(c.footer.closingImageUrl)) {
-      out.push('  <tr>\n    <td class="pad" style="padding:34px ' + PAD + ' 0 ' + PAD + ';">' +
-        image(c.footer.closingImageUrl, c.footer.closingImageAlt, IMG_W) + '</td>\n  </tr>');
-    }
+    /* Closing and footer */
+    out.push(inset('40px', c.footer.closingImageUrl, c.footer.closingImageAlt));
     if (has(c.footer.closingTitle) || has(c.footer.ctaUrl)) {
-      out.push('  <tr>\n    <td class="pad" style="padding:26px ' + PAD + ' 0 ' + PAD + ';">' +
-        '<div style="font-family:Georgia,\'Times New Roman\',serif; font-size:28px; line-height:34px; ' +
-        'mso-line-height-rule:exactly; color:#1a2744; font-weight:bold;">' +
-        escBr(c.footer.closingTitle) + '</div>' +
-        (has(c.footer.closingText) ? '<div style="font-family:Arial,Helvetica,sans-serif; font-size:15px; ' +
-          'line-height:24px; mso-line-height-rule:exactly; color:#4d5567; padding-top:10px;">' +
-          escBr(c.footer.closingText) + '</div>' : '') +
-        button(c.footer.ctaUrl, c.footer.ctaLabel, '#1a2744', '#f7f5f0') +
-        '</td>\n  </tr>');
+      out.push(row(PAD, '28px', closing(c, css(SERIF, 28, 34, NAVY, 'font-weight:bold;'),
+        t.muted, NAVY, '#f7f5f0')));
     }
-    out.push('  <tr>\n    <td class="pad" style="padding:34px ' + PAD + ' 32px ' + PAD + ';">' +
-      hairline('#1a2744') +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-      'mso-line-height-rule:exactly; color:#1a2744; font-weight:bold; padding-top:20px;">' +
-      escBr(c.footer.orgName) + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:21px; ' +
-      'mso-line-height-rule:exactly; color:#4d5567; padding-top:4px;">' + escBr(c.footer.address) + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:17px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:1.5px; text-transform:uppercase; padding-top:14px;">' +
-      footerLinks(c, '#2c3d63') + '</div>' +
-      '<div style="font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:18px; ' +
-      'mso-line-height-rule:exactly; color:#5f6779; padding-top:18px;">' + escBr(c.footer.legal) +
-      ' &nbsp;<a href="' + UNSUB + '" style="color:#5f6779; text-decoration:underline;">Unsubscribe</a></div>' +
-      '</td>\n  </tr>');
+    /* The paper footer has no logo: the only one there is is white. */
+    out.push(row(PAD, '40px', hairline(NAVY) + gap(22) + footerBlock(c, {
+      logo: 0, name: NAVY, text: t.muted, links: t.accent, legal: t.muted
+    }), '32px'));
 
-    return shell(c, '#e8e4dc', '#f7f5f0', out.join('\n'),
-      '    .h1 { font-size: 27px !important; line-height: 32px !important; }\n' +
-      /* td.<class> outranks .stack, so the tinted block keeps its inset. */
-      '    td.glance { padding-left: 20px !important; padding-right: 20px !important; }\n');
+    return shell(c, '#e8e4dc', '#f7f5f0', out.filter(Boolean).join('\n'));
   }
 
   /* ── Design 4: Christmas ─────────────────────────────────────────────── */
@@ -739,232 +728,260 @@ window.WynNewsletter = (function () {
    * Melbourne Christmas is a summer one, so the motif is the star rather
    * than snow. Every ornament is a coloured cell or a text glyph — ✦ and ★,
    * neither of which iOS turns into an emoji — so the decoration survives
-   * an inbox that blocks pictures.
+   * an inbox that blocks pictures. The star divider marks the two big breaks
+   * only — after the greeting, and before the standing sections — so it
+   * stays a flourish rather than a pattern.
    */
   function renderChristmas(c) {
     var PAD = '34px';
+    var IMG_W = 532;
     var GREEN = '#123e2c';
     var BERRY = '#9e1b32';
     var GOLD = '#c39a45';            /* rules and ornaments only: too light for text */
-    var GOLD_TEXT = '#86651c';       /* gold that still reads on cream */
     var GOLD_ON_GREEN = '#e2c47a';
     var CREAM = '#fbf6ec';
     var TINT = '#f3e9d2';
-    var GEORGIA = 'font-family:Georgia,\'Times New Roman\',serif;';
-    var ARIAL = 'font-family:Arial,Helvetica,sans-serif;';
-    var KICKER = ARIAL + ' font-size:11px; line-height:14px; mso-line-height-rule:exactly; ' +
-      'letter-spacing:2.5px; text-transform:uppercase; color:' + BERRY + '; font-weight:bold;';
-    var BODY = ARIAL + ' font-size:15px; line-height:25px; mso-line-height-rule:exactly; color:#33403a;';
-    var SMALL = ARIAL + ' font-size:13px; line-height:21px; mso-line-height-rule:exactly; color:#56635b;';
-    var H2 = GEORGIA + ' font-size:26px; line-height:32px; mso-line-height-rule:exactly; ' +
-      'color:' + GREEN + '; font-weight:bold;';
-    var CAPS_GOLD = ARIAL + ' font-size:11px; line-height:16px; mso-line-height-rule:exactly; ' +
-      'letter-spacing:2px; text-transform:uppercase; color:' + GOLD_TEXT + '; font-weight:bold;';
-    var IMG_W = 532;
+    var t = { ink: '#33403a', heading: GREEN, accent: BERRY, link: BERRY,
+              muted: '#56635b', rule: '#dccb9f', quoteRule: BERRY, quote: GREEN };
+    var H2 = css(SERIF, 26, 32, GREEN, 'font-weight:bold;');
     var out = [];
 
-    /** A full-width stripe of solid colour: the ribbon at the top and bottom. */
-    function band(color, height) {
-      return '  <tr>\n    <td height="' + height + '" bgcolor="' + color + '" style="height:' + height +
-        'px; line-height:' + height + 'px; font-size:0; mso-line-height-rule:exactly; ' +
-        'background-color:' + color + ';">&nbsp;</td>\n  </tr>';
-    }
-
-    function hairline(color) {
-      return tbl() +
-        '<tr><td height="1" bgcolor="' + color + '" style="height:1px; line-height:1px; font-size:0; ' +
-        'mso-line-height-rule:exactly; background-color:' + color + ';">&nbsp;</td></tr></table>';
-    }
-
-    /** A gold rule broken by a star — the divider between sections. */
+    /** A gold rule broken by a star. */
     function ornament() {
       return tbl() + '<tr>' +
         '<td width="50%" valign="middle" style="width:50%;">' + hairline(GOLD) + '</td>' +
-        '<td align="center" valign="middle" style="padding:0 12px; white-space:nowrap; ' + GEORGIA +
-        ' font-size:14px; line-height:14px; mso-line-height-rule:exactly; color:' + GOLD + ';">' +
-        '&#10022;</td>' +
+        '<td align="center" valign="middle" style="padding:0 12px; white-space:nowrap; ' +
+        css(SERIF, 14, 14, GOLD) + '">&#10022;</td>' +
         '<td width="50%" valign="middle" style="width:50%;">' + hairline(GOLD) + '</td>' +
         '</tr></table>';
     }
-
-    function row(top, inner) {
-      return '  <tr>\n    <td class="pad" style="padding:' + top + ' ' + PAD + ' 0 ' + PAD + ';">' +
-        inner + '</td>\n  </tr>';
+    function inset(top, url, alt) {
+      return has(url) ? row(PAD, top, image(url, alt, IMG_W)) : '';
     }
-
-    function picture(top, url, alt) {
-      return has(url) ? row(top, image(url, alt, IMG_W)) : '';
+    function section(top, head, divider) {
+      return row(PAD, top, (divider || hairline(t.rule)) + gap(divider ? 32 : 28) + head);
     }
 
     /* Masthead — a cranberry ribbon over an evergreen band */
     out.push(band(BERRY, 6));
-    out.push('  <tr>\n    <td bgcolor="' + GREEN + '" class="pad" style="background-color:' + GREEN +
-      '; padding:24px ' + PAD + ' 22px ' + PAD + ';">' +
-      tbl() + '<tr>' +
-      '<td align="left" valign="middle" width="260" style="width:260px;">' +
-      '<a href="' + esc(SITE) + '/" style="text-decoration:none;">' +
-      image(c.header.bannerUrl, 'WynLife Church', 220) + '</a></td>' +
-      '<td align="right" valign="middle" style="' + ARIAL + ' font-size:11px; line-height:16px; ' +
-      'mso-line-height-rule:exactly; letter-spacing:2px; text-transform:uppercase; ' +
-      'color:' + GOLD_ON_GREEN + '; font-weight:bold;">' + escBr(c.header.kicker) + '</td>' +
-      '</tr></table></td>\n  </tr>');
+    out.push(panel(GREEN, '24px ' + PAD + ' 22px ' + PAD,
+      brandRow(c, c.header.bannerUrl, GOLD_ON_GREEN, '#cddbd2')));
     out.push(band(GOLD, 2));
 
     /* The greeting — a star, the words, and a verse, centred like a card */
-    var greeting = has(c.header.greeting) || has(c.header.greetingVerse);
+    var greeting = greetingBlock(c, '<div style="' + css(SERIF, 26, 26, GOLD) + '">&#9733;</div>',
+                                 BERRY, GREEN, t.muted);
     if (greeting) {
-      out.push('  <tr>\n    <td class="pad" align="center" style="padding:32px ' + PAD + ' 0 ' + PAD +
-        '; text-align:center;">' +
-        '<div style="' + GEORGIA + ' font-size:26px; line-height:26px; mso-line-height-rule:exactly; ' +
-        'color:' + GOLD + ';">&#9733;</div>' +
-        (has(c.header.greeting) ? '<div class="greet" style="' + GEORGIA + ' font-size:46px; ' +
-          'line-height:52px; mso-line-height-rule:exactly; font-style:italic; color:' + BERRY +
-          '; padding-top:10px;">' + escBr(c.header.greeting) + '</div>' : '') +
-        (has(c.header.greetingVerse) ? '<div style="' + GEORGIA + ' font-size:17px; line-height:27px; ' +
-          'mso-line-height-rule:exactly; font-style:italic; color:' + GREEN + '; padding-top:12px;">' +
-          '&ldquo;' + escBr(c.header.greetingVerse) + '&rdquo;</div>' : '') +
-        (has(c.header.greetingRef) ? '<div style="' + CAPS_GOLD + ' padding-top:10px;">' +
-          escBr(c.header.greetingRef) + '</div>' : '') +
-        '</td>\n  </tr>');
+      out.push('  <tr>\n    <td class="pad" align="center" style="padding:36px ' + PAD + ' 0 ' + PAD +
+        '; text-align:center;">' + greeting + '</td>\n  </tr>');
     }
 
     /* Section 1 — sermon */
-    out.push(row(greeting ? '30px' : '32px',
-      (greeting ? '<div style="padding-bottom:28px;">' + ornament() + '</div>' : '') +
-      (has(c.sermon.kicker) ? '<div style="' + KICKER + ' padding-bottom:10px;">' +
-        escBr(c.sermon.kicker) + '</div>' : '') +
-      (has(c.sermon.title) ? '<div class="h1" style="' + GEORGIA + ' font-size:34px; line-height:40px; ' +
-        'mso-line-height-rule:exactly; color:' + GREEN + '; font-weight:bold;">' +
-        escBr(c.sermon.title) + '</div>' : '') +
-      (has(c.sermon.reference) ? '<div style="' + CAPS_GOLD + ' padding-top:12px;">' +
-        escBr(c.sermon.reference) + '</div>' : '')));
-    out.push(picture('22px', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
-    out.push(row('22px', prose(c.sermon.body, GEORGIA + ' font-size:17px; line-height:29px; ' +
-      'mso-line-height-rule:exactly; color:#33403a;', 16)));
+    out.push(row(PAD, greeting ? '32px' : '34px',
+      (greeting ? ornament() + gap(32) : '') + headGroup(
+        label(c.sermon.kicker, t.accent),
+        line(c.sermon.title, css(SERIF, 34, 40, GREEN, 'font-weight:bold;'), 'h1'),
+        passage(c.sermon.reference, t.accent))));
+    out.push(inset('24px', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
+    out.push(row(PAD, '24px', prose(c.sermon.body, leadCss(t.ink), 16)));
 
     /* Times — an evergreen tag with a cranberry edge */
     var glance = timesCells(c, {
       padY: '18px', gap: '14px', edge: '20px', cellClass: 'glance',
-      labelStyle: ARIAL + ' font-size:10px; line-height:14px; mso-line-height-rule:exactly; ' +
-        'letter-spacing:2px; text-transform:uppercase; color:' + GOLD_ON_GREEN + '; font-weight:bold;',
-      valueStyle: GEORGIA + ' font-size:22px; line-height:28px; mso-line-height-rule:exactly; ' +
-        'color:' + CREAM + '; font-weight:bold; padding-top:5px;',
-      detailStyle: ARIAL + ' font-size:13px; line-height:19px; mso-line-height-rule:exactly; ' +
-        'color:#cddbd2; padding-top:3px;'
+      labelStyle: labelCss(GOLD_ON_GREEN),
+      valueStyle: css(SERIF, 22, 28, CREAM, 'font-weight:bold;'),
+      detailStyle: css(SANS, 14, 20, '#cddbd2')
     });
     if (glance) {
-      out.push(row('26px', tbl('background-color:' + GREEN + '; border-top:4px solid ' + BERRY + ';',
+      out.push(row(PAD, '32px', tbl('background-color:' + GREEN + '; border-top:4px solid ' + BERRY + ';',
         'bgcolor="' + GREEN + '"') + '<tr>' + glance + '</tr></table>'));
     }
 
     /* Sections 2–6 */
     liveSections(c).forEach(function (item) {
-      out.push(row('34px', ornament() +
-        (has(item.label) ? '<div style="' + KICKER + ' padding-top:24px;">' +
-          escBr(item.label) + '</div>' : '') +
-        (has(item.title) ? '<div style="' + H2 + ' padding-top:' + (has(item.label) ? '10px' : '24px') +
-          ';">' + escBr(item.title) + '</div>' : '') +
-        prose(item.body, BODY + ' padding-top:12px;', 12)));
-      out.push(picture('20px', item.imageUrl, item.imageAlt || item.title));
-      var tail =
-        detailTable(item.details, {
-          tableStyle: '',
-          rule: 'border-top:1px solid ' + GOLD + ';',
-          lastRule: 'border-top:1px solid ' + GOLD + '; border-bottom:1px solid ' + GOLD + ';',
-          keyStyle: CAPS_GOLD + ' font-size:10px;',
-          valueStyle: ARIAL + ' font-size:15px; line-height:22px; mso-line-height-rule:exactly; ' +
-            'color:' + GREEN + ';'
-        }) +
-        (has(item.quote) ? '<div style="' + GEORGIA + ' font-size:17px; line-height:28px; ' +
-          'mso-line-height-rule:exactly; font-style:italic; color:' + BERRY + '; padding-top:18px;">' +
-          '&ldquo;' + escBr(item.quote) + '&rdquo;</div>' : '') +
-        (has(item.quoteRef) || has(item.linkUrl)
-          ? '<div style="' + CAPS_GOLD + ' font-size:10px; padding-top:10px;">' + escBr(item.quoteRef) +
-            (has(item.quoteRef) && has(item.linkUrl) ? ' &nbsp;&middot;&nbsp; ' : '') +
-            linkTo(item.linkUrl, item.linkLabel || 'Learn more',
-                   'color:' + BERRY + '; text-decoration:underline;') + '</div>'
-          : '');
-      if (tail) out.push(row('22px', tail));
+      out.push(section('40px', headGroup(label(item.label, t.accent), line(item.title, H2, 'h2'))));
+      out.push(inset('20px', item.imageUrl, item.imageAlt || item.title));
+      out.push(row(PAD, '20px', itemText(item, t)));
     });
 
-    /* Section 7 — giving */
+    /* Section 7 — giving, after the star: from here on it is the same each week */
     if (c.giving.enabled !== false) {
-      out.push(row('34px', ornament() +
-        '<div style="' + KICKER + ' padding-top:24px;">' + escBr(c.giving.label) + '</div>' +
-        (has(c.giving.title) ? '<div style="' + H2 + ' padding-top:10px;">' +
-          escBr(c.giving.title) + '</div>' : '') +
-        prose(c.giving.intro, BODY + ' padding-top:12px;', 12)));
-      var givingRows = detailTable(c.giving.rows, {
-        tableStyle: '',
-        rule: '',
-        lastRule: '',
-        keyStyle: CAPS_GOLD + ' font-size:10px;',
-        valueStyle: ARIAL + ' font-size:15px; line-height:22px; mso-line-height-rule:exactly; ' +
-          'color:' + GREEN + ';'
-      });
-      out.push(row('18px',
-        (givingRows
-          ? tbl('background-color:' + TINT + '; border-top:3px solid ' + GOLD + ';',
-                'bgcolor="' + TINT + '"') +
-            '<tr><td style="padding:16px 20px;">' + givingRows + '</td></tr></table>'
-          : '') +
-        prose(c.giving.note, SMALL + ' padding-top:12px;', 8)));
-      out.push(picture('20px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
+      out.push(section('44px', stack([
+        headGroup(label(c.giving.label, t.accent), line(c.giving.title, H2, 'h2')),
+        prose(c.giving.intro, bodyCss(t.ink), 14)
+      ], 14), ornament()));
+      out.push(row(PAD, '20px', stack([
+        tintedDetails(c.giving.rows, t, TINT, GOLD),
+        prose(c.giving.note, smallCss(t.muted), 8)
+      ], 14)));
+      out.push(inset('24px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
     }
 
     /* Section 8 — child safety */
     if (c.childSafe.enabled !== false) {
-      out.push(row('34px', ornament() +
-        '<div style="' + KICKER + ' padding:24px 0 10px 0;">' + escBr(c.childSafe.label) + '</div>' +
-        prose(c.childSafe.body, BODY, 12)));
-      (c.childSafe.images || []).forEach(function (img, i) {
-        out.push(picture(i ? '12px' : '18px', img.url, img.alt));
+      out.push(section('40px', headGroup(label(c.childSafe.label, t.accent),
+        prose(c.childSafe.body, bodyCss(t.ink), 14))));
+      pictures(c.childSafe.images).forEach(function (img, i) {
+        out.push(inset(i ? '12px' : '20px', img.url, img.alt));
       });
     }
 
     /* Closing */
-    out.push(picture('34px', c.footer.closingImageUrl, c.footer.closingImageAlt));
+    out.push(inset('40px', c.footer.closingImageUrl, c.footer.closingImageAlt));
     if (has(c.footer.closingTitle) || has(c.footer.ctaUrl)) {
-      out.push(row('26px',
-        '<div class="poster" style="' + GEORGIA + ' font-size:30px; line-height:36px; ' +
-        'mso-line-height-rule:exactly; color:' + GREEN + '; font-weight:bold;">' +
-        escBr(c.footer.closingTitle) + '</div>' +
-        (has(c.footer.closingText) ? '<div style="' + BODY + ' color:#56635b; padding-top:10px;">' +
-          escBr(c.footer.closingText) + '</div>' : '') +
-        button(c.footer.ctaUrl, c.footer.ctaLabel, BERRY, '#ffffff')));
+      out.push(row(PAD, '28px', closing(c, css(SERIF, 30, 36, GREEN, 'font-weight:bold;'),
+        t.muted, BERRY, '#ffffff')));
     }
 
     /* Footer — back into the evergreen, tied off with the ribbon again */
-    out.push('  <tr>\n    <td style="padding:36px 0 0 0; font-size:0; line-height:0;">&nbsp;</td>\n  </tr>');
+    out.push(band(CREAM, 40));
     out.push(band(GOLD, 2));
-    out.push('  <tr>\n    <td bgcolor="' + GREEN + '" class="pad" style="background-color:' + GREEN +
-      '; padding:30px ' + PAD + ' 28px ' + PAD + ';">' +
-      tbl() + '<tr>' +
-      (has(c.footer.logoUrl)
-        ? '<td width="110" valign="top" style="width:110px; padding-right:20px;">' +
-          image(c.footer.logoUrl, 'WynLife Church', 90) + '</td>'
-        : '') +
-      '<td valign="top">' +
-      '<div style="' + ARIAL + ' font-size:14px; line-height:22px; mso-line-height-rule:exactly; ' +
-      'color:' + CREAM + '; font-weight:bold;">' + escBr(c.footer.orgName) + '</div>' +
-      '<div style="' + ARIAL + ' font-size:13px; line-height:21px; mso-line-height-rule:exactly; ' +
-      'color:#cddbd2; padding-top:4px;">' + escBr(c.footer.address) + '</div>' +
-      '<div style="' + ARIAL + ' font-size:11px; line-height:18px; mso-line-height-rule:exactly; ' +
-      'letter-spacing:1.5px; text-transform:uppercase; font-weight:bold; padding-top:14px;">' +
-      footerLinks(c, GOLD_ON_GREEN) + '</div>' +
-      '</td></tr></table>' +
-      '<div style="' + ARIAL + ' font-size:11px; line-height:18px; mso-line-height-rule:exactly; ' +
-      'color:#9fb6a8; padding-top:22px;">' + escBr(c.footer.legal) +
-      ' &nbsp;<a href="' + UNSUB + '" style="color:#9fb6a8; text-decoration:underline;">Unsubscribe</a></div>' +
-      '</td>\n  </tr>');
+    out.push(panel(GREEN, '30px ' + PAD + ' 28px ' + PAD, footerBlock(c, {
+      logo: 80, name: CREAM, text: '#cddbd2', links: GOLD_ON_GREEN, legal: '#9fb6a8'
+    })));
     out.push(band(BERRY, 6));
 
-    return shell(c, '#0b2a1f', CREAM, out.filter(Boolean).join('\n'),
-      '    .h1 { font-size: 28px !important; line-height: 33px !important; }\n' +
-      '    .greet { font-size: 36px !important; line-height: 42px !important; }\n' +
-      '    .poster { font-size: 25px !important; line-height: 30px !important; }\n' +
-      /* td.<class> outranks .stack, so the evergreen block keeps its inset. */
-      '    td.glance { padding-left: 20px !important; padding-right: 20px !important; }\n');
+    return shell(c, '#0b2a1f', CREAM, out.filter(Boolean).join('\n'));
+  }
+
+  /* ── Design 5: Easter ────────────────────────────────────────────────── */
+
+  /*
+   * Dawn on the first day of the week: a plum sky over bands of rose,
+   * apricot and gold, then the page in morning light. A Melbourne Easter is
+   * an autumn one, so there are no spring flowers; the motif is the cross.
+   * It is drawn from table cells rather than typed — the cross character is
+   * one iOS shows as an emoji — so it is the same everywhere, Outlook
+   * included, and still there when pictures are blocked. Pictures run full
+   * bleed. As at Christmas, the cross divider marks only the two big breaks.
+   */
+  function renderEaster(c) {
+    var PAD = '32px';
+    var PLUM = '#3d2352';
+    var ROSE = '#a3375a';
+    var GOLD_ON_PLUM = '#f0cf7a';
+    var CROSS = '#d9a838';           /* ornaments only: too light for text */
+    var LILAC = '#f2eaf4';
+    var APRICOT_TINT = '#fcefe3';
+    var CARD = '#fffcf8';
+    /* The sky at first light, from the top down: rose, apricot, gold. */
+    var DAWN = [['#c76b86', 6], ['#eda166', 4], ['#e8c25e', 2]];
+    var t = { ink: '#3b3442', heading: PLUM, accent: ROSE, link: ROSE,
+              muted: '#5e5666', rule: '#d6c4dd', quoteRule: ROSE, quote: PLUM };
+    var H2 = css(SERIF, 26, 32, PLUM, 'font-weight:bold;');
+    var out = [];
+
+    /**
+     * A cross in solid cells: three columns (side, upright, side) by three
+     * rows (head, crossbar, foot). `arm` is the thickness of both bars. The
+     * table is given its width outright, or a narrow cell squeezes it; the
+     * 1px type keeps the &nbsp; in each cell from widening the upright.
+     */
+    function cross(arm, side, head, foot) {
+      var width = side * 2 + arm;
+      function cell(w, h, on) {
+        return '<td width="' + w + '" height="' + h + '"' + (on ? ' bgcolor="' + CROSS + '"' : '') +
+          ' style="width:' + w + 'px; height:' + h + 'px; font-size:1px; line-height:1px; ' +
+          'mso-line-height-rule:exactly;' + (on ? ' background-color:' + CROSS + ';' : '') +
+          '">&nbsp;</td>';
+      }
+      return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" ' +
+        'width="' + width + '" style="width:' + width + 'px; margin:0 auto;">' +
+        '<tr>' + cell(side, head, false) + cell(arm, head, true) + cell(side, head, false) + '</tr>' +
+        '<tr>' + cell(side, arm, true) + cell(arm, arm, true) + cell(side, arm, true) + '</tr>' +
+        '<tr>' + cell(side, foot, false) + cell(arm, foot, true) + cell(side, foot, false) + '</tr>' +
+        '</table>';
+    }
+
+    /** A rule broken by a small cross. */
+    function divider() {
+      return tbl() + '<tr>' +
+        '<td width="50%" valign="middle" style="width:50%;">' + hairline(t.rule) + '</td>' +
+        '<td valign="middle" style="padding:0 12px;">' + cross(3, 6, 5, 12) + '</td>' +
+        '<td width="50%" valign="middle" style="width:50%;">' + hairline(t.rule) + '</td>' +
+        '</tr></table>';
+    }
+    function section(top, head, mark) {
+      return row(PAD, top, (mark || hairline(t.rule)) + gap(mark ? 32 : 28) + head);
+    }
+
+    /* Masthead — the plum sky, then the dawn coming up under it */
+    out.push(panel(PLUM, '26px ' + PAD + ' 24px ' + PAD,
+      brandRow(c, c.header.bannerUrl, GOLD_ON_PLUM, '#d9cce1')));
+    DAWN.forEach(function (stripe) { out.push(band(stripe[0], stripe[1])); });
+
+    /* The greeting — a cross, the words, and a verse, centred */
+    var greeting = greetingBlock(c, cross(5, 11, 10, 28), PLUM, ROSE, t.muted);
+    if (greeting) {
+      out.push('  <tr>\n    <td class="pad" align="center" style="padding:36px ' + PAD + ' 0 ' + PAD +
+        '; text-align:center;">' + greeting + '</td>\n  </tr>');
+    }
+
+    /* Section 1 — sermon */
+    out.push(row(PAD, greeting ? '32px' : '34px',
+      (greeting ? divider() + gap(32) : '') + headGroup(
+        label(c.sermon.kicker, t.accent),
+        line(c.sermon.title, css(SERIF, 34, 40, PLUM, 'font-weight:bold;'), 'h1'),
+        passage(c.sermon.reference, t.accent))));
+    out.push(bleed('24px', c.sermon.imageUrl, c.sermon.imageAlt || c.sermon.title));
+    out.push(row(PAD, '24px', prose(c.sermon.body, leadCss(t.ink), 16)));
+
+    /* Times — a lilac panel with an apricot edge */
+    var glance = timesCells(c, {
+      padY: '18px', gap: '14px', edge: '20px', cellClass: 'glance',
+      labelStyle: labelCss(ROSE),
+      valueStyle: css(SERIF, 22, 28, PLUM, 'font-weight:bold;'),
+      detailStyle: css(SANS, 14, 20, t.muted)
+    });
+    if (glance) {
+      out.push(row(PAD, '32px', tbl('background-color:' + LILAC + '; border-top:3px solid ' + DAWN[1][0] + ';',
+        'bgcolor="' + LILAC + '"') + '<tr>' + glance + '</tr></table>'));
+    }
+
+    /* Sections 2–6 */
+    liveSections(c).forEach(function (item) {
+      out.push(section('40px', headGroup(label(item.label, t.accent), line(item.title, H2, 'h2'))));
+      out.push(bleed('20px', item.imageUrl, item.imageAlt || item.title));
+      out.push(row(PAD, '20px', itemText(item, t)));
+    });
+
+    /* Section 7 — giving, after the cross: from here on it is the same each week */
+    if (c.giving.enabled !== false) {
+      out.push(section('44px', stack([
+        headGroup(label(c.giving.label, t.accent), line(c.giving.title, H2, 'h2')),
+        prose(c.giving.intro, bodyCss(t.ink), 14)
+      ], 14), divider()));
+      out.push(row(PAD, '20px', stack([
+        tintedDetails(c.giving.rows, t, APRICOT_TINT, DAWN[2][0]),
+        prose(c.giving.note, smallCss(t.muted), 8)
+      ], 14)));
+      out.push(bleed('24px', c.giving.imageUrl, c.giving.imageAlt || 'Giving'));
+    }
+
+    /* Section 8 — child safety */
+    if (c.childSafe.enabled !== false) {
+      out.push(section('40px', headGroup(label(c.childSafe.label, t.accent),
+        prose(c.childSafe.body, bodyCss(t.ink), 14))));
+      pictures(c.childSafe.images).forEach(function (img, i) {
+        out.push(bleed(i ? '12px' : '24px', img.url, img.alt));
+      });
+    }
+
+    /* Closing */
+    out.push(bleed('40px', c.footer.closingImageUrl, c.footer.closingImageAlt));
+    if (has(c.footer.closingTitle) || has(c.footer.ctaUrl)) {
+      out.push(row(PAD, '28px', closing(c, css(SERIF, 30, 36, PLUM, 'font-weight:bold;'),
+        t.muted, PLUM, '#ffffff')));
+    }
+
+    /* Footer — the dawn again, in reverse, down into the plum */
+    out.push(band(CARD, 40));
+    DAWN.slice().reverse().forEach(function (stripe) { out.push(band(stripe[0], stripe[1])); });
+    out.push(panel(PLUM, '30px ' + PAD, footerBlock(c, {
+      logo: 80, name: '#f3ecf6', text: '#d9cce1', links: GOLD_ON_PLUM, legal: '#b9a8c4'
+    })));
+
+    return shell(c, '#ece5ee', CARD, out.filter(Boolean).join('\n'));
   }
 
   /* ── Public API ──────────────────────────────────────────────────────── */
@@ -973,7 +990,8 @@ window.WynNewsletter = (function () {
     classic:   renderClassic,
     dark:      renderDark,
     editorial: renderEditorial,
-    christmas: renderChristmas
+    christmas: renderChristmas,
+    easter:    renderEaster
   };
 
   /**
@@ -991,10 +1009,11 @@ window.WynNewsletter = (function () {
         bannerUrl: SITE + '/assets/newsletter/wynlife-banner.png',
         logoDarkUrl: SITE + '/assets/newsletter/wynlife-logo-navy.png',
         kicker: 'Weekly\nNewsletter',
-        /* Only the Christmas design shows the greeting. */
-        greeting: 'Merry Christmas',
-        greetingVerse: 'For unto us a child is born, unto us a son is given.',
-        greetingRef: 'Isaiah 9:6',
+        /* Only the seasonal designs show the greeting. Choosing one fills
+           in its words — see seasonalGreeting(). */
+        greeting: '',
+        greetingVerse: '',
+        greetingRef: '',
         times: [
           { label: 'Sunday Service',   value: '10:00 AM', detail: '208 Ballan Rd, Wyndham Vale' },
           { label: 'Wednesday Prayer', value: '7:00 PM',  detail: 'WynLife Centre' }
@@ -1214,6 +1233,28 @@ window.WynNewsletter = (function () {
     return RENDERERS[c.design](c);
   }
 
+  /**
+   * For when the design changes: if the new design is a seasonal one, puts
+   * its greeting into `content`, unless the writer has written their own.
+   * A greeting that is empty, or still word for word some seasonal design's
+   * own, counts as theirs to replace — so last Christmas's issue reopened
+   * as Easter says "He is risen!", not "Merry Christmas". Returns true if
+   * anything changed.
+   */
+  function seasonalGreeting(content, designId) {
+    var next = (designById(designId) || {}).greeting;
+    var h = content && content.header;
+    if (!next || !h) return false;
+    function matches(words) {
+      return GREETING_KEYS.every(function (k) { return String(h[k] || '') === words[k]; });
+    }
+    var replaceable = GREETING_KEYS.every(function (k) { return !has(h[k]); }) ||
+      DESIGNS.some(function (d) { return d.greeting && matches(d.greeting); });
+    if (!replaceable || matches(next)) return false;
+    GREETING_KEYS.forEach(function (k) { h[k] = next[k]; });
+    return true;
+  }
+
   /** The same HTML, but safe to drop into a preview iframe. */
   function preview(content) {
     return render(content)
@@ -1233,7 +1274,7 @@ window.WynNewsletter = (function () {
       lines.push('');
     }
     push('', c.header.kicker.replace(/\n/g, ' '));
-    if (c.design === 'christmas') {
+    if ((designById(c.design) || {}).greeting) {
       push('', [c.header.greeting,
         has(c.header.greetingVerse)
           ? '"' + c.header.greetingVerse + '" ' + (c.header.greetingRef || '') : ''
@@ -1267,6 +1308,7 @@ window.WynNewsletter = (function () {
     sample: sample,
     normalise: normalise,
     render: render,
+    seasonalGreeting: seasonalGreeting,
     preview: preview,
     plainText: plainText
   };

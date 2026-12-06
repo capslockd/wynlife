@@ -343,11 +343,13 @@ content is JSON, not HTML: the console turns it into HTML when it publishes.
    Life Groups, Fellowship Lunch and Food Bank, with their pictures — so you
    can edit a real newsletter down rather than fill a blank one in. Saving it
    creates a new draft; the sample itself is never changed.
-1. **Newsletter > Compose Newsletter.** Pick one of the four designs —
-   Classic, Dark, Editorial or Christmas. Switching between them keeps
-   everything you have typed; only the styling changes. Christmas adds a
-   greeting and a verse under the masthead (*Merry Christmas* and Isaiah 9:6
-   to start with), which you change in the **Header** section.
+1. **Newsletter > Compose Newsletter.** Pick one of the five designs —
+   Classic, Dark, Editorial, Christmas or Easter. Switching between them keeps
+   everything you have typed; only the styling changes. The two seasonal
+   designs add a greeting and a verse under the masthead, which you change in
+   the **Header** section. Choosing one fills in its own words — *Merry
+   Christmas* and Isaiah 9:6, or *He is risen!* and John 11:25 — unless you
+   have written your own.
 2. Fill in the subject, the sermon, and as many of the five announcement slots
    as you need. **Giving**, **Child Safety**, the header and the footer are
    already filled in with the standing wording, so most weeks you leave them

@@ -1700,9 +1700,10 @@
               nlImage('Logo for the Editorial design', 'header.logoDarkUrl',
                       'The navy logo used on the pale paper design.') +
               nlArea('Corner text', 'header.kicker', 'One line per row.', 2) +
-              nlText('Christmas greeting', 'header.greeting',
-                     'Shown under the masthead by the Christmas design only. ' +
-                     'Clear it and the verse to leave the greeting out.',
+              nlText('Seasonal greeting', 'header.greeting',
+                     'Shown under the masthead by the Christmas and Easter designs only. ' +
+                     'Choosing one fills in its own greeting, unless you have written ' +
+                     'your own. Clear this and the verse to leave the greeting out.',
                      'e.g. Merry Christmas') +
               '<div class="adm-grid-2">' +
                 nlText('Greeting verse', 'header.greetingVerse',
@@ -1736,7 +1737,7 @@
               '<div class="adm-grid-2">' +
                 nlText('Kicker', 'giving.label') +
                 nlText('Heading', 'giving.title',
-                       'Used by the Editorial design.') +
+                       'Used by the Editorial, Christmas and Easter designs.') +
               '</div>' +
               nlArea('Text', 'giving.intro', '', 4) +
               nlRows('Account details', 'giving.rows', 5) +
@@ -1826,6 +1827,12 @@
       }
       if (path && e.target.tagName === 'SELECT') {
         nlSet(path, e.target.value);
+        /* A seasonal design brings its own greeting; show it in the form. */
+        if (path === 'design' && W.seasonalGreeting(nlDraft, e.target.value)) {
+          elView.querySelectorAll('[data-nl^="header.greeting"]').forEach(function (input) {
+            input.value = nlGet(input.getAttribute('data-nl'));
+          });
+        }
         schedulePreview();
         return;
       }
