@@ -188,7 +188,7 @@ Sends are chunked (40 recipients per request) because Apps Script kills any
 request at six minutes; the console loops until the backend reports `done`.
 The Brevo API key is in Script Properties, never in the sheet or the repo.
 
-An issue can also be **scheduled** (*Send to the List › Later*). Since the HTML
+An issue can also be **scheduled** (the *Schedule* button, or *Send to the List › Later*). Since the HTML
 only exists in the browser, the console renders it when scheduling and again on
 every save of a scheduled issue, and `Newsletter.gs` keeps that copy as a JSON
 file in Drive (*WynLife Newsletter Schedule*) until it has gone. A time-driven

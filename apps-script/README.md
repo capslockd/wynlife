@@ -376,15 +376,16 @@ content is JSON, not HTML: the console turns it into HTML when it publishes.
    a small screen.
 5. **Send a Test** to yourself. Look at it in a real inbox — a preview cannot
    tell you how Outlook or Gmail will treat it.
-6. **Send to the List**, choosing everyone or one group, and **Now** or
-   **Later**. Now sends in batches of 40 while you watch the progress; each
+6. **Send to the List** (or **Schedule**), choosing everyone or one group, and
+   **Now** or **Later**. Now sends in batches of 40 while you watch the progress; each
    person gets their own copy, so nobody sees anyone else's address, and each
    copy carries that person's own unsubscribe link. Later — see below.
 
 ### Scheduling a newsletter
 
-Choose **Later, at a time I choose** under **Send to the List**, pick the date
-and time, and press **Schedule**. It goes out within five minutes of that time
+Press **Schedule** beside *Send to the List* (it opens the same panel with
+**Later, at a time I choose** already picked), pick the date and time, and
+press **Schedule**. It goes out within five minutes of that time
 whether or not anyone has the console open, exactly as if someone had pressed
 Send Now then — the same batches, the same Send Log, *Sent By* the person who
 scheduled it.
@@ -393,7 +394,7 @@ scheduled it.
   The history shows it as `scheduled`, with its time.
 * **The list is read when it goes**, not when it is scheduled, so anyone who
   unsubscribes or is added in between is treated as they would be then.
-* **To move it or call it off**, open it and press **Send to the List**:
+* **To move it or call it off**, open it and press **Change Schedule**:
   change the time and press **Update Schedule**, press **Cancel Schedule** to
   put it back to a draft, or choose **Now** to send it straight away instead.
   Deleting a scheduled issue also stops it.
