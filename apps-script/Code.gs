@@ -68,7 +68,8 @@ var HEADERS = {
     'Newsletter ID', 'Issue Date', 'Subject', 'Preheader', 'Design', 'Status',
     'Sections Used', 'Content JSON', 'Created By', 'Created At', 'Updated By',
     'Updated At', 'Sent By', 'Sent At', 'Recipient Count', 'Sent Count',
-    'Failed Count', 'Last Test To'
+    'Failed Count', 'Last Test To', 'Scheduled For', 'Scheduled By',
+    'Send Group', 'Send Offset', 'Scheduled Copy ID', 'Schedule Error'
   ],
   sendLog: [
     'Log ID', 'Newsletter ID', 'Issue Date', 'Subject', 'Email', 'Kind',
@@ -123,8 +124,9 @@ var PUBLIC_ACTIONS = ['ping', 'ssRoster', 'ssSignIn', 'ssSignOut'];
 
 /**
  * Run this once from the Apps Script editor (Run > setup).
- * Creates any missing sheet, writes the header rows, and seeds the
- * bootstrap administrator account. Safe to re-run — it never deletes data.
+ * Creates any missing sheet, writes the header rows, seeds the bootstrap
+ * administrator account, and installs the timer that sends scheduled
+ * newsletters. Safe to re-run — it never deletes data.
  */
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -177,6 +179,9 @@ function setup() {
   }
 
   getSecret_(); /* generate the session-signing secret up front */
+
+  /* The five-minute timer that sends scheduled newsletters (Newsletter.gs). */
+  log.push(nlInstallScheduler_());
 
   log.push('Setup complete.');
   Logger.log(log.join('\n'));
@@ -284,6 +289,8 @@ function handle_(body) {
       case 'nlUploadImage':      return apiNlUploadImage_(session, body);
       case 'nlSendTest':         return apiNlSendTest_(session, body);
       case 'nlSend':             return apiNlSend_(session, body);
+      case 'nlSchedule':         return apiNlSchedule_(session, body);
+      case 'nlUnschedule':       return apiNlUnschedule_(session, body);
       case 'nlSettings':         return apiNlSettings_(session);
       case 'nlSaveSettings':     return apiNlSaveSettings_(session, body);
 

@@ -187,6 +187,18 @@ Sends are chunked (40 recipients per request) because Apps Script kills any
 request at six minutes; the console loops until the backend reports `done`.
 The Brevo API key is in Script Properties, never in the sheet or the repo.
 
+An issue can also be **scheduled** (*Send to the List › Later*). Since the HTML
+only exists in the browser, the console renders it when scheduling and again on
+every save of a scheduled issue, and `Newsletter.gs` keeps that copy as a JSON
+file in Drive (*WynLife Newsletter Schedule*) until it has gone. A time-driven
+trigger on `runScheduledNewsletters`, installed by `setup()`, runs every five
+minutes, claims due issues (`draft → scheduled → sending → sent`) and sends them
+through the same `nlSendChunk_` as Send Now, carrying a big list over to the
+next run from *Send Offset*. The script lock is only held for moments — the
+kiosk shares it — so two timer runs are kept apart by a lease in Script
+Properties instead. Saving or claiming a scheduled issue happens under that
+lock, so an edit either reaches the copy that goes out or becomes a new draft.
+
 `WynNewsletter.sample()` is a complete worked issue built from the design
 mockup, reachable at `#/newsletter/compose/sample`. Its pictures, and the
 standing ones the defaults point at, live in `assets/newsletter/`.

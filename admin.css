@@ -211,6 +211,7 @@ html, body { overflow-x: clip; }
 .adm-field input[type=email],
 .adm-field input[type=password],
 .adm-field input[type=date],
+.adm-field input[type=datetime-local],
 .adm-field input[type=search],
 .adm-field select,
 .adm-field textarea {
@@ -228,7 +229,8 @@ html, body { overflow-x: clip; }
 }
 /* Safari gives date fields a native intrinsic width and centred text, which
    pushes them out of line with the text boxes beside them. */
-.adm-field input[type=date] {
+.adm-field input[type=date],
+.adm-field input[type=datetime-local] {
   -webkit-appearance: none;
   appearance: none;
   text-align: left;
@@ -261,7 +263,8 @@ html, body { overflow-x: clip; }
   font-size: 0.95rem;
   color: var(--text);
 }
-.adm-check input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--blue); }
+.adm-check input[type=checkbox],
+.adm-check input[type=radio] { width: 18px; height: 18px; accent-color: var(--blue); }
 .adm-check + .adm-check { margin-top: 8px; }
 
 /* ── Buttons ── */
@@ -668,6 +671,8 @@ html, body { overflow-x: clip; }
   border-top: 1px solid var(--border);
 }
 .nl-confirm { background: var(--cream); margin-top: 20px; }
+.nl-confirm input[type=datetime-local] { max-width: 280px; }
+.nl-sched-error { color: #8f2222; max-width: 260px; }
 
 @media (max-width: 1100px) {
   .nl-compose { grid-template-columns: minmax(0, 1fr); }

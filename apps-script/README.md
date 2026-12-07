@@ -51,7 +51,9 @@ use the helpers defined in `Code.gs`. None of them works without the others.
    spreadsheet).
 
 `setup()` creates the nine sheets with their header rows, freezes and formats
-them, and creates the bootstrap administrator:
+them, installs the five-minute timer that sends scheduled newsletters (which
+is why it asks permission to *manage triggers*), and creates the bootstrap
+administrator:
 
 | | |
 |---|---|
@@ -61,7 +63,9 @@ them, and creates the bootstrap administrator:
 **Change that password** from **Settings > Users & Roles** as soon as you have
 signed in the first time.
 
-`setup()` is safe to re-run — it never deletes data.
+`setup()` is safe to re-run — it never deletes data, and never installs a
+second timer. Run it as the same Google account the web app executes as
+(step 4), because the timer belongs to whoever runs it.
 
 ## 4. Deploy the web app
 
@@ -273,13 +277,18 @@ also change a status by hand from **Newsletter > Recipients**.
 |---|---|
 | Newsletter ID | `NLT-0001` |
 | Issue Date, Subject, Preheader, Design | as composed |
-| Status | `draft` → `sending` → `sent` |
+| Status | `draft` → `sending` → `sent`, or `draft` → `scheduled` → `sending` → `sent` |
 | Sections Used | a readable summary, e.g. `Sermon \| Ann 1: Fellowship Lunch \| Giving \| Child Safety` |
 | Content JSON | everything typed into the composer, so an issue can be reopened |
 | Created By / Created At / Updated By / Updated At | who composed it, and when |
 | Sent By / Sent At | who pressed send |
 | Recipient Count / Sent Count / Failed Count | filled in as the send runs |
 | Last Test To | the addresses the last test went to |
+| Scheduled For / Scheduled By | when a scheduled issue goes, in the sheet's time zone, and who scheduled it |
+| Send Group | the group it goes to; blank is everyone subscribed |
+| Send Offset | how far down the list the send has got — a scheduled send too big for one run carries on from here |
+| Scheduled Copy ID | the Drive file holding the email a schedule will send (see below); blank once it has gone |
+| Schedule Error | why a scheduled send stopped, or is being retried |
 
 The email HTML itself is **not** stored — it is rebuilt from `Content JSON` by
 `newsletter-templates.js` whenever an issue is opened. That keeps one copy of
@@ -367,10 +376,49 @@ content is JSON, not HTML: the console turns it into HTML when it publishes.
    a small screen.
 5. **Send a Test** to yourself. Look at it in a real inbox — a preview cannot
    tell you how Outlook or Gmail will treat it.
-6. **Send to the List**, choosing everyone or one group. The console sends in
-   batches of 40 and shows progress; each person gets their own copy, so nobody
-   sees anyone else's address, and each copy carries that person's own
-   unsubscribe link.
+6. **Send to the List**, choosing everyone or one group, and **Now** or
+   **Later**. Now sends in batches of 40 while you watch the progress; each
+   person gets their own copy, so nobody sees anyone else's address, and each
+   copy carries that person's own unsubscribe link. Later — see below.
+
+### Scheduling a newsletter
+
+Choose **Later, at a time I choose** under **Send to the List**, pick the date
+and time, and press **Schedule**. It goes out within five minutes of that time
+whether or not anyone has the console open, exactly as if someone had pressed
+Send Now then — the same batches, the same Send Log, *Sent By* the person who
+scheduled it.
+
+* **You can keep editing.** Saving a scheduled issue updates what goes out.
+  The history shows it as `scheduled`, with its time.
+* **The list is read when it goes**, not when it is scheduled, so anyone who
+  unsubscribes or is added in between is treated as they would be then.
+* **To move it or call it off**, open it and press **Send to the List**:
+  change the time and press **Update Schedule**, press **Cancel Schedule** to
+  put it back to a draft, or choose **Now** to send it straight away instead.
+  Deleting a scheduled issue also stops it.
+* **Once it has started going out** it can no longer be changed, cancelled or
+  deleted — opening it starts a new draft from it, as with a sent issue.
+* **If it cannot go** — no Brevo key, nobody subscribed in its group — it goes
+  back to a draft and the reason is shown in the history and when you open
+  it. A passing problem (a busy sheet, a Drive hiccup) is shown too, and
+  retried five minutes later.
+
+How it works: the designs only exist in the browser (`newsletter-templates.js`),
+so the console renders the email when you schedule and every time you save,
+and the script keeps that copy as a file in the Drive folder **WynLife
+Newsletter Schedule** until it has gone, then bins it. The timer is a
+time-driven trigger on `runScheduledNewsletters`, installed by `setup()` and
+visible under **Triggers** (the clock icon) in the Apps Script editor. Most
+runs see from one Script Property that nothing is due and stop without opening
+the sheet. A list too big to send in one run (well over a thousand people)
+carries on in the next run from where it stopped.
+
+**Adding this to an existing installation:** paste the new `Code.gs` and
+`Newsletter.gs`, run `setup()` — it adds six columns to *Newsletter Issues*,
+asks for the new *manage triggers* permission, and installs the timer — and
+only then deploy a new version (*After changing `Code.gs`…*, above). Until `setup()` has been run,
+**Schedule** answers that scheduled sending is not switched on yet.
 
 Two placeholders can be used anywhere in the text: `{{FIRST_NAME}}` becomes the
 recipient's first name (or "Friend"), and `{{EMAIL}}` their address.
@@ -406,10 +454,10 @@ becomes a tall block. The designs are built around 16:9 pictures, so landscape
 is what to aim for.
 
 Apps Script stops any single request after six minutes, which is why the send
-is chunked. If a send is interrupted, the issue keeps a `sending` status and the
-counts it reached; sending again starts from the beginning of the list, so
+is chunked. If a Send Now is interrupted, the issue keeps a `sending` status and
+the counts it reached; sending again starts from the beginning of the list, so
 people already reached would get a second copy — check the **Newsletter Send
-Log** first.
+Log** first. A scheduled send picks itself back up from **Send Offset** instead.
 
 ---
 
