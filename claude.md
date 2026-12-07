@@ -5,9 +5,9 @@ This guide provides instructions for updating the WynLife Church website content
 ## Project Overview
 
 The WynLife Church website is built with:
-- Static HTML files. Parts of four pages (Home, Gatherings, Church Online,
-  What's On) are edited by moderators in `/admin/` and published into those
-  files as plain HTML — see **Website** under the Church Management App below
+- Static HTML files. Parts of five pages (Home, Gatherings, Church Online,
+  What's On, About) are edited by moderators in `/admin/` and published into
+  those files as plain HTML — see **Website** under the Church Management App below
 - CSS styling (style.css)
 - JavaScript for interactive elements (nav.js)
 - Responsive design that works on mobile and desktop
@@ -50,6 +50,7 @@ The everyday changes are made in the management app, not in the HTML:
 | Announcements, events, Food Bank dates, book studies, the Bible reading link | **Website › What's On** |
 | Gatherings — times, words, pictures, contacts, the term's Sunday School lessons | **Website › Gatherings** |
 | The *Our Gatherings* and *What's On* cards on the home page | **Website › Home Page** |
+| The About page's *Our Bible Beliefs* and *Leadership* sections — words, leader cards, photos | **Website › About** |
 
 Each of those places sits in its page between a pair of comments:
 
@@ -187,6 +188,18 @@ Sends are chunked (40 recipients per request) because Apps Script kills any
 request at six minutes; the console loops until the backend reports `done`.
 The Brevo API key is in Script Properties, never in the sheet or the repo.
 
+An issue can also be **scheduled** (*Send to the List › Later*). Since the HTML
+only exists in the browser, the console renders it when scheduling and again on
+every save of a scheduled issue, and `Newsletter.gs` keeps that copy as a JSON
+file in Drive (*WynLife Newsletter Schedule*) until it has gone. A time-driven
+trigger on `runScheduledNewsletters`, installed by `setup()`, runs every five
+minutes, claims due issues (`draft → scheduled → sending → sent`) and sends them
+through the same `nlSendChunk_` as Send Now, carrying a big list over to the
+next run from *Send Offset*. The script lock is only held for moments — the
+kiosk shares it — so two timer runs are kept apart by a lease in Script
+Properties instead. Saving or claiming a scheduled issue happens under that
+lock, so an edit either reaches the copy that goes out or becomes a new draft.
+
 `WynNewsletter.sample()` is a complete worked issue built from the design
 mockup, reachable at `#/newsletter/compose/sample`. Its pictures, and the
 standing ones the defaults point at, live in `assets/newsletter/`.
@@ -210,7 +223,7 @@ their alpha.
 
 ### Website
 
-*Website > Home Page / Gatherings / Church Online / What's On* edit the `cms:`
+*Website > Home Page / Gatherings / Church Online / What's On / About* edit the `cms:`
 regions of those pages, with the real page beside the form as a live preview
 (loaded from the site itself; each region is swapped in place as you type, by
 `WynSite.applyToDocument`). Drafts save to the **Website Content** sheet as you

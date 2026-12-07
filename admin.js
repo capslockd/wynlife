@@ -40,6 +40,7 @@
     'website/gatherings':     { view: viewWebsitePage,          label: 'Gatherings',           cap: 'website', arg: 'gatherings' },
     'website/online':         { view: viewWebsitePage,          label: 'Church Online',        cap: 'website', arg: 'online' },
     'website/whatson':        { view: viewWebsitePage,          label: 'What’s On',       cap: 'website', arg: 'whatson' },
+    'website/about':          { view: viewWebsitePage,          label: 'About',                cap: 'website', arg: 'about' },
     'website/history':        { view: viewWebsiteHistory,       label: 'Publish History',      cap: 'website' },
     'users':                  { view: viewUsers,                label: 'Users & Roles',        role: 'admin' },
     'users/new':              { view: viewUsers,                label: 'Users & Roles',        role: 'admin', arg: 'new' },
@@ -56,7 +57,8 @@
       'newsletter/compose', 'newsletter', 'newsletter/recipients'
     ] },
     { title: 'Website', icon: 'fa-globe', routes: [
-      'website/home', 'website/gatherings', 'website/online', 'website/whatson', 'website/history'
+      'website/home', 'website/gatherings', 'website/online', 'website/whatson', 'website/about',
+      'website/history'
     ] },
     { title: 'Settings', icon: 'fa-gear', routes: [
       'users', 'newsletter/settings', 'website/settings'
@@ -1329,6 +1331,10 @@
   var nlDraft = null;
   var nlId = '';
   var nlPreviewTimer = null;
+  /* Set while the issue being edited is scheduled to go out later:
+     { ms: when, group: '' for everyone }. Saving it then sends the freshly
+     rendered email too, so what goes out is what was last saved. */
+  var nlSched = null;
 
   /* ── Reading and writing the draft by path ── */
 
@@ -1625,6 +1631,7 @@
       nlDraft = W.sample();
       nlDraft.issueDate = A.isoDate(new Date());
       nlId = '';
+      nlSched = null;
       renderCompose('This is the sample issue — a full week filled in, pictures and ' +
                     'all. Edit it to suit, then press Save Draft to make it yours.');
       return;
@@ -1632,19 +1639,36 @@
     if (newsletterId) {
       loading('Opening newsletter…');
       A.call('nlGet', { newsletterId: newsletterId }).then(function (data) {
-        nlDraft = W.normalise(data.newsletter.content);
+        var issue = data.newsletter;
+        nlDraft = W.normalise(issue.content);
+        nlSched = null;
         /* A sent issue is the starting point for a new one, never edited in
-           place — otherwise last week's record would quietly change. */
-        if (data.newsletter.status === 'sent') {
+           place — otherwise last week's record would quietly change. One its
+           schedule is sending right now counts as sent already. */
+        var gone = issue.status === 'sent' ||
+                   (issue.status === 'sending' && issue.fromSchedule);
+        if (gone) {
           nlId = '';
           nlDraft.subject = '';
           nlDraft.issueDate = A.isoDate(new Date());
         } else {
-          nlId = data.newsletter.newsletterId;
+          nlId = issue.newsletterId;
+          if (issue.status === 'scheduled') {
+            nlSched = { ms: issue.scheduledForMs, group: issue.sendGroup };
+          }
         }
-        renderCompose(data.newsletter.status === 'sent'
-          ? 'Started from ' + data.newsletter.subject + '. Save it to create a new draft.'
-          : '');
+        renderCompose(gone
+          ? 'Started from ' + issue.subject + '. Save it to create a new draft.'
+          : nlSched
+            ? 'Scheduled to go to ' + nlGroupName(nlSched.group) + ' on ' +
+              nlWhen(nlSched.ms) + '. Save Draft updates what goes out; to change ' +
+              'the time or cancel, press Send to the List.'
+            : '');
+        /* A scheduled send that stopped, or is being retried, says why. */
+        if (!gone && issue.scheduleError) {
+          msg('nlMsg', (nlSched ? 'Scheduled to go on ' + nlWhen(nlSched.ms) + '. ' : '') +
+            issue.scheduleError, 'error');
+        }
       }).catch(fail);
       return;
     }
@@ -1652,8 +1676,60 @@
       nlDraft = W.blank();
       nlDraft.issueDate = A.isoDate(new Date());
       nlId = '';
+      nlSched = null;
     }
     renderCompose('');
+  }
+
+  /* ── Scheduling helpers ── */
+
+  /** 'Saturday 13 December at 8:00 am', in the browser's own time. */
+  function nlWhen(ms, short) {
+    var date = new Date(ms);
+    var day = date.toLocaleDateString('en-AU', short
+      ? { weekday: 'short', day: 'numeric', month: 'short' }
+      : { weekday: 'long', day: 'numeric', month: 'long' });
+    return day + (short ? ', ' : ' at ') + A.prettyTime(nlLocalInput(date).slice(11));
+  }
+
+  function nlGroupName(group) {
+    return group ? 'the ' + group + ' group' : 'everyone on the list';
+  }
+
+  /** A Date as a datetime-local input wants it: 'yyyy-mm-ddThh:mm', local time. */
+  function nlLocalInput(date) {
+    return A.isoDate(date) + 'T' + ('0' + date.getHours()).slice(-2) + ':' +
+      ('0' + date.getMinutes()).slice(-2);
+  }
+
+  /** And back again — by hand, since Safari has parsed that form as UTC. */
+  function nlParseLocalInput(value) {
+    var m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    if (!m) return null;
+    var date = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  /** Where the schedule box starts: 8 am on the issue date, or the next hour. */
+  function nlDefaultSendAt() {
+    if (nlSched) return new Date(nlSched.ms);
+    var parts = String(nlDraft.issueDate || '').split('-');
+    var issueMorning = parts.length === 3
+      ? new Date(+parts[0], +parts[1] - 1, +parts[2], 8, 0) : null;
+    if (issueMorning && issueMorning.getTime() > Date.now() + 15 * 60 * 1000) return issueMorning;
+    var next = new Date();
+    next.setHours(next.getHours() + 1, 0, 0, 0);
+    return next;
+  }
+
+  function nlBadgeText() {
+    if (nlSched) return 'Scheduled for ' + nlWhen(nlSched.ms, true) + ' · ' + nlId;
+    return nlId ? 'Draft ' + nlId : 'Not saved yet';
+  }
+
+  function nlUpdateBadge() {
+    var badge = document.getElementById('nlSavedAs');
+    if (badge) badge.textContent = nlBadgeText();
   }
 
   function renderCompose(message) {
@@ -1794,8 +1870,7 @@
           '<button class="adm-btn secondary" type="button" id="nlSendOpen">Send to the List</button>' +
           '<button class="adm-btn secondary" type="button" id="nlDownload">Download HTML</button>' +
           '<a class="adm-btn secondary" href="#/newsletter">History</a>' +
-          '<span class="adm-hint" id="nlSavedAs">' +
-            (nlId ? 'Draft ' + esc(nlId) : 'Not saved yet') + '</span>' +
+          '<span class="adm-hint" id="nlSavedAs">' + esc(nlBadgeText()) + '</span>' +
         '</div>' +
         '<div id="nlSendSlot"></div>' +
       '</div>';
@@ -2127,13 +2202,31 @@
   }
 
   function saveDraft() {
-    return A.call('nlSave', {
-      newsletterId: nlId,
-      content: nlDraft
-    }).then(function (data) {
+    var body = { newsletterId: nlId, content: nlDraft };
+    /* A scheduled issue's email is rendered here, not on the server, so the
+       copy waiting to go out is replaced with one built from these changes. */
+    if (nlSched) {
+      body.html = W.render(nlDraft);
+      body.text = W.plainText(nlDraft);
+    }
+    return A.call('nlSave', body).then(function (data) {
+      /* Saving over an issue that has gone (or is going) starts a new draft,
+         and a new draft is never scheduled. */
+      if (data.newsletterId !== nlId) nlSched = null;
       nlId = data.newsletterId;
-      var badge = document.getElementById('nlSavedAs');
-      if (badge) badge.textContent = 'Draft ' + nlId;
+      nlUpdateBadge();
+      return data;
+    });
+  }
+
+  /* Saves before a send or a schedule. If the issue was scheduled and its
+     schedule started sending it meanwhile, the save comes back as a new draft
+     — and sending or scheduling that would give everyone a second copy, so
+     stop and say what happened instead. */
+  function saveBeforeSending() {
+    var scheduledId = nlSched ? nlId : '';
+    return saveDraft().then(function (data) {
+      if (scheduledId && nlId !== scheduledId) throw new Error(data.message);
       return data;
     });
   }
@@ -2192,41 +2285,145 @@
     document.getElementById('nlSendSlot').innerHTML =
       '<div class="adm-panel nl-confirm"><p class="adm-sub" style="margin:0;">Loading the list…</p></div>';
 
-    A.call('nlRecipients').then(function (data) {
-      var subscribed = data.recipients.filter(function (r) { return r.status === 'subscribed'; });
-      var groupOptions = '<option value="">Everyone who is subscribed (' +
-        subscribed.length + ')</option>' +
-        data.groups.map(function (g) {
-          var count = subscribed.filter(function (r) {
-            return r.groups.split(',').map(function (x) { return x.trim(); }).indexOf(g) !== -1;
-          }).length;
-          return '<option value="' + esc(g) + '">' + esc(g) + ' (' + count + ')</option>';
-        }).join('');
-
-      document.getElementById('nlSendSlot').innerHTML =
-        '<div class="adm-panel nl-confirm">' +
-          '<h2 style="font-size:1.1rem;">Send to the list</h2>' +
-          '<p class="adm-sub">Each person gets their own copy with their own unsubscribe ' +
-          'link — nobody sees anyone else’s address. Send yourself a test first if you ' +
-          'have not already.</p>' +
-          '<div class="adm-msg" id="nlSendMsg"></div>' +
-          '<div class="adm-form">' +
-            field('Send to', '<select id="nlSendGroup">' + groupOptions + '</select>') +
-            '<div class="adm-actions">' +
-              '<button class="adm-btn" type="button" id="nlSendGo">Send Now</button>' +
-              '<button class="adm-btn secondary" type="button" id="nlSendCancel">Cancel</button>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
-
-      on('nlSendCancel', 'click', function () {
-        document.getElementById('nlSendSlot').innerHTML = '';
-      });
-      on('nlSendGo', 'click', startSend);
-    }).catch(function (err) {
+    A.call('nlRecipients').then(drawSendPanel).catch(function (err) {
       document.getElementById('nlSendSlot').innerHTML =
         '<div class="adm-panel nl-confirm"><div class="adm-msg error">' +
         esc(err.message) + '</div></div>';
+    });
+  }
+
+  /* `list` is the nlRecipients answer; kept so the panel can be redrawn
+     after scheduling without asking for the list again. */
+  function drawSendPanel(list) {
+    var subscribed = list.recipients.filter(function (r) { return r.status === 'subscribed'; });
+    var groups = list.groups.slice();
+    /* A scheduled group nobody is subscribed in any more must still be
+       offered, or the box would quietly fall back to everyone. */
+    if (nlSched && nlSched.group && groups.indexOf(nlSched.group) === -1) groups.push(nlSched.group);
+    var chosen = nlSched ? nlSched.group : '';
+
+    var groupOptions = '<option value="">Everyone who is subscribed (' +
+      subscribed.length + ')</option>' +
+      groups.map(function (g) {
+        var count = subscribed.filter(function (r) {
+          return r.groups.split(',').map(function (x) { return x.trim(); }).indexOf(g) !== -1;
+        }).length;
+        return '<option value="' + esc(g) + '"' + (g === chosen ? ' selected' : '') + '>' +
+          esc(g) + ' (' + count + ')</option>';
+      }).join('');
+
+    var later = !!nlSched;
+    document.getElementById('nlSendSlot').innerHTML =
+      '<div class="adm-panel nl-confirm">' +
+        '<h2 style="font-size:1.1rem;">Send to the list</h2>' +
+        '<p class="adm-sub">Each person gets their own copy with their own unsubscribe ' +
+        'link — nobody sees anyone else’s address. Send yourself a test first if you ' +
+        'have not already.</p>' +
+        '<div class="adm-msg" id="nlSendMsg"></div>' +
+        '<div class="adm-form">' +
+          field('Send to', '<select id="nlSendGroup">' + groupOptions + '</select>') +
+          '<div class="adm-field"><span class="adm-legend">When</span>' +
+            '<label class="adm-check"><input type="radio" name="nlWhen" value="now"' +
+              (later ? '' : ' checked') + '> <span>Now</span></label>' +
+            '<label class="adm-check"><input type="radio" name="nlWhen" value="later"' +
+              (later ? ' checked' : '') + '> <span>Later, at a time I choose</span></label>' +
+          '</div>' +
+          '<div class="adm-field" id="nlWhenField"' + (later ? '' : ' hidden') + '>' +
+            '<label for="nlSendAt">Send it at</label>' +
+            '<input type="datetime-local" id="nlSendAt" value="' +
+              esc(nlLocalInput(nlDefaultSendAt())) + '">' +
+            '<div class="adm-hint">It goes out within five minutes of this time, whether ' +
+            'or not anyone has the console open. The list is read when it goes, so anyone ' +
+            'who unsubscribes before then is left off — and anything you change and save ' +
+            'before then goes out too.</div>' +
+          '</div>' +
+          '<div class="adm-actions">' +
+            '<button class="adm-btn" type="button" id="nlSendGo"></button>' +
+            (nlSched
+              ? '<button class="adm-btn secondary" type="button" id="nlUnschedule">Cancel Schedule</button>'
+              : '') +
+            '<button class="adm-btn secondary" type="button" id="nlSendCancel">' +
+              (nlSched ? 'Close' : 'Cancel') + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    function sendingLater() {
+      var picked = elView.querySelector('input[name="nlWhen"]:checked');
+      return !!picked && picked.value === 'later';
+    }
+    function syncWhen() {
+      var isLater = sendingLater();
+      document.getElementById('nlWhenField').hidden = !isLater;
+      document.getElementById('nlSendGo').textContent =
+        !isLater ? 'Send Now' : nlSched ? 'Update Schedule' : 'Schedule';
+    }
+    elView.querySelectorAll('input[name="nlWhen"]').forEach(function (radio) {
+      radio.addEventListener('change', syncWhen);
+    });
+    syncWhen();
+
+    on('nlSendCancel', 'click', function () {
+      document.getElementById('nlSendSlot').innerHTML = '';
+    });
+    on('nlSendGo', 'click', function () {
+      if (sendingLater()) startSchedule(list); else startSend();
+    });
+    on('nlUnschedule', 'click', function () {
+      busy('nlUnschedule', true, 'Cancelling…');
+      A.call('nlUnschedule', { newsletterId: nlId }).then(function (data) {
+        nlSched = null;
+        nlUpdateBadge();
+        drawSendPanel(list);
+        msg('nlSendMsg', data.message, 'ok');
+        msg('nlMsg', '', 'info');
+      }).catch(function (err) {
+        busy('nlUnschedule', false);
+        msg('nlSendMsg', err.message, 'error');
+      });
+    });
+  }
+
+  function startSchedule(list) {
+    if (!String(nlDraft.subject || '').trim()) {
+      msg('nlSendMsg', 'Give the newsletter a subject line first.', 'error');
+      return;
+    }
+    var sendAt = nlParseLocalInput(val('nlSendAt'));
+    if (!sendAt) {
+      msg('nlSendMsg', 'Choose the date and time it should go out.', 'error');
+      return;
+    }
+    if (sendAt.getTime() < Date.now() + 2 * 60 * 1000) {
+      msg('nlSendMsg', 'That time has already passed. Choose a later one, or choose Now.', 'error');
+      return;
+    }
+    var group = val('nlSendGroup');
+    busy('nlSendGo', true, 'Scheduling…');
+
+    saveBeforeSending().then(function () {
+      return A.call('nlSchedule', {
+        newsletterId: nlId,
+        issueDate: nlDraft.issueDate,
+        subject: nlDraft.subject,
+        html: W.render(nlDraft),
+        text: W.plainText(nlDraft),
+        group: group,
+        sendAt: sendAt.getTime()
+      });
+    }).then(function (data) {
+      nlSched = { ms: data.scheduledForMs, group: group };
+      nlUpdateBadge();
+      drawSendPanel(list);
+      msgHtml('nlSendMsg',
+        '<strong>Scheduled.</strong> It will go to ' + esc(nlGroupName(group)) +
+        ' (' + data.recipients + ' ' + (data.recipients === 1 ? 'person' : 'people') +
+        ' as of now) on ' + esc(nlWhen(data.scheduledForMs)) + '. You can close this ' +
+        'page. Until then you can keep editing — Save Draft updates what goes out.', 'ok');
+      msg('nlMsg', '', 'info');
+    }).catch(function (err) {
+      busy('nlSendGo', false);
+      msg('nlSendMsg', err.message, 'error');
     });
   }
 
@@ -2238,6 +2435,8 @@
     var group = val('nlSendGroup');
     busy('nlSendGo', true, 'Sending…');
     document.getElementById('nlSendCancel').disabled = true;
+    var unschedule = document.getElementById('nlUnschedule');
+    if (unschedule) unschedule.disabled = true;
 
     var html = W.render(nlDraft);
     var text = W.plainText(nlDraft);
@@ -2253,6 +2452,12 @@
         group: group,
         offset: offset
       }).then(function (data) {
+        /* The first chunk took the issue off its schedule, if it had one. */
+        if (!offset && nlSched) {
+          nlSched = null;
+          if (unschedule) unschedule.remove();
+          unschedule = null;
+        }
         totals.sent += data.sent;
         totals.failed += data.failed;
         totals.errors = totals.errors.concat(data.errors || []);
@@ -2262,7 +2467,7 @@
       });
     }
 
-    saveDraft()
+    saveBeforeSending()
       .then(function () { return chunk(0); })
       .then(function () {
         msgHtml('nlSendMsg',
@@ -2288,6 +2493,7 @@
         busy('nlSendGo', false);
         var cancel = document.getElementById('nlSendCancel');
         if (cancel) cancel.disabled = false;
+        if (unschedule) unschedule.disabled = false;
       });
   }
 
@@ -2297,21 +2503,29 @@
     loading('Loading newsletters…');
     A.call('nlList').then(function (data) {
       var rows = data.newsletters.map(function (item) {
-        var pill = item.status === 'sent' ? 'green' : (item.status === 'sending' ? 'gold' : 'grey');
+        var pill = { sent: 'green', sending: 'gold', scheduled: 'blue' }[item.status] || 'grey';
+        /* Gone, or going out on its schedule right now: a record, not a draft. */
+        var gone = item.status === 'sent' || (item.status === 'sending' && item.fromSchedule);
+        var unsent = item.status === 'draft' || item.status === 'scheduled';
         return '<tr>' +
           '<td>' + esc(A.prettyDate(item.issueDate) || item.issueDate) + '</td>' +
           '<td><strong>' + esc(item.subject || '(no subject)') + '</strong>' +
             (item.sections ? '<div class="adm-hint">' + esc(item.sections) + '</div>' : '') + '</td>' +
           '<td>' + esc(item.design) + '</td>' +
-          '<td><span class="adm-pill ' + pill + '">' + esc(item.status) + '</span></td>' +
-          '<td class="num">' + (item.status === 'draft' ? '—' :
+          '<td><span class="adm-pill ' + pill + '">' + esc(item.status) + '</span>' +
+            (item.status === 'scheduled' && item.scheduledForMs
+              ? '<div class="adm-hint">' + esc(nlWhen(item.scheduledForMs, true)) + '</div>' : '') +
+            (item.scheduleError
+              ? '<div class="adm-hint nl-sched-error">' + esc(item.scheduleError) + '</div>' : '') +
+          '</td>' +
+          '<td class="num">' + (unsent ? '—' :
             esc(item.sentCount + (item.failedCount ? ' / ' + item.failedCount + ' failed' : ''))) + '</td>' +
           '<td>' + esc(item.createdBy) + '<div class="adm-hint">' +
             esc((item.createdAt || '').replace('T', ' ')) + '</div></td>' +
           '<td><a class="adm-btn small secondary" href="#/newsletter/compose/' +
             encodeURIComponent(item.newsletterId) + '">' +
-            (item.status === 'sent' ? 'Copy' : 'Edit') + '</a>' +
-            (item.status === 'sent' ? '' :
+            (gone ? 'Copy' : 'Edit') + '</a>' +
+            (gone ? '' :
               ' <button class="adm-btn small secondary" data-nl-del="' +
               esc(item.newsletterId) + '">Delete</button>') +
           '</td>' +
@@ -2320,7 +2534,8 @@
 
       elView.innerHTML = panel('Newsletter History',
         'Every issue is kept here, along with who composed it and which sections it used. ' +
-        'Open a sent issue to start this week’s from it.',
+        'Open a sent issue to start this week’s from it. A scheduled issue goes out at its ' +
+        'time on its own; open it to change it, move the time or cancel.',
         '<div class="adm-msg" id="nlHistMsg"></div>' +
         '<div class="adm-actions" style="margin-bottom:18px;">' +
           '<a class="adm-btn" href="#/newsletter/compose">Compose a New Newsletter</a>' +
@@ -2738,12 +2953,20 @@
       web.wantFocus = pageKey === 'online' ? 'player' : '';
       web.lastFocus = '';
       web.previewPath = pageInfo(pageKey).path;
-      if (pageKey === 'home') {
-        web.open.set(web.draft.gatherings, true);
-        web.open.set(web.draft.whatsOn, true);
-      }
+      openWebBlocks();
       renderWebEditor();
     }).catch(webFail);
+  }
+
+  /* The home and About pages are a couple of fixed blocks, so both start open. */
+  function openWebBlocks() {
+    if (web.page === 'home') {
+      web.open.set(web.draft.gatherings, true);
+      web.open.set(web.draft.whatsOn, true);
+    } else if (web.page === 'about') {
+      web.open.set(web.draft.beliefs, true);
+      web.open.set(web.draft.leadership, true);
+    }
   }
 
   /** Saves what is outstanding when someone moves to another screen. */
@@ -2962,16 +3185,17 @@
       (list.length ? '' : '<div class="adm-hint">No buttons.</div>'));
   }
 
-  function wGallery(path) {
+  function wGallery(path, legend, hint) {
     var list = webGet(path) || [];
-    return group('Row of photos underneath <span class="adm-optional">(optional)</span>',
+    return group(legend || 'Row of photos underneath <span class="adm-optional">(optional)</span>',
       list.map(function (g, i) {
         return '<div class="web-row web-photo-row">' +
           wImage('Photo ' + (i + 1), path + '.' + i + '.image', { alt: path + '.' + i + '.imageAlt' }) +
           rowTools(path, i, list.length) +
         '</div>';
       }).join('') +
-      (list.length < 3 ? addButton(path, 'gallery', 'Add a Photo') : ''));
+      (list.length < 3 ? addButton(path, 'gallery', 'Add a Photo') : '') +
+      (hint ? '<div class="adm-hint">' + hint + '</div>' : ''));
   }
 
   /* ── Collapsible items: sections, cards, notices ── */
@@ -2979,7 +3203,7 @@
   function itemTitle(path, item) {
     if (path === 'hero') return 'Page banner';
     if (item.type === 'photo') return S.plain(item.imageAlt) || 'Wide photo';
-    return S.plain(item.title) || 'Untitled';
+    return S.plain(item.title || item.name) || 'Untitled';
   }
 
   function wItem(path, item, kind, body, tools) {
@@ -3250,9 +3474,84 @@
     '</div>';
   }
 
+  /* ── About ── */
+
+  function beliefRow(item, i, count) {
+    var p = 'beliefs.items.' + i;
+    return '<div class="web-row web-belief">' +
+      '<input type="text"' + wAttr(p + '.title') + ' value="' + esc(item.title) + '"' +
+        ' placeholder="e.g. The Bible" aria-label="Belief ' + (i + 1) + '">' +
+      '<textarea' + wAttr(p + '.text') + ' rows="3" placeholder="What we believe about it"' +
+        ' aria-label="Belief ' + (i + 1) + ', what we believe">' + esc(item.text) + '</textarea>' +
+      rowTools('beliefs.items', i, count) +
+    '</div>';
+  }
+
+  function leaderEditor(person, i, count) {
+    var p = 'leadership.leaders.' + i;
+    return wItem(p, person, '',
+      wCheck(p + '.visible', 'Show this card') +
+      wImage('Photo', p + '.image', { alt: p + '.imageAlt' }) +
+      '<div class="adm-hint">A portrait photo works best: it sits beside the words on a computer, ' +
+      'cropped from the top down, and runs the full width on a phone.</div>' +
+      '<div class="adm-grid-2">' +
+        wText('Role', p + '.role', { placeholder: 'e.g. Lead Pastor' }) +
+        wText('Name', p + '.name', { placeholder: 'e.g. Ps Jimm & Pynqi Gorgonia' }) +
+      '</div>' +
+      wArea('A few words about them', p + '.bio', { rows: 4 }),
+      rowTools('leadership.leaders', i, count));
+  }
+
+  function aboutEditor() {
+    var beliefs = web.draft.beliefs;
+    var leadership = web.draft.leadership;
+    var items = beliefs.items || [];
+    var leaders = leadership.leaders || [];
+    return wItem('beliefs', beliefs, '',
+        '<div class="adm-grid-2">' +
+          wText('Small heading', 'beliefs.label', { placeholder: 'e.g. What We Believe' }) +
+          wText('Heading', 'beliefs.title') +
+        '</div>' +
+        wArea('Introduction', 'beliefs.intro', { rows: 3 }) +
+        group('Beliefs',
+          items.map(function (item, i) { return beliefRow(item, i, items.length); }).join('') +
+          (items.length < 16 ? addButton('beliefs.items', 'belief', 'Add a Belief') : '') +
+          '<div class="adm-hint">Each belief is a short name, shown in bold, and what we believe ' +
+          'about it. **Bold**, *italic* and links work in the words.</div>') +
+        wGallery('beliefs.photos', 'Photos beside the beliefs',
+          'Stacked down the right of the list on a computer, and under it on a phone. ' +
+          'Remove them all and the list runs the full width.'), '') +
+      wItem('leadership', leadership, '',
+        '<div class="adm-grid-2">' +
+          wText('Small heading', 'leadership.label', { placeholder: 'e.g. Our People' }) +
+          wText('Heading', 'leadership.title') +
+        '</div>' +
+        wArea('Introduction', 'leadership.intro', { rows: 3 }) +
+        group('Leaders',
+          '<div class="web-list">' +
+            leaders.map(function (person, i) { return leaderEditor(person, i, leaders.length); }).join('') +
+          '</div>' +
+          (leaders.length < 8 ? addButton('leadership.leaders', 'leader', 'Add a Leader') : '') +
+          '<div class="adm-hint">One card is centred on the page; more sit side by side and ' +
+          'wrap onto new rows.</div>') +
+        group('Wide photo <span class="adm-optional">(optional)</span>',
+          wImage('Photo across the full width, under the cards', 'leadership.widePhoto.image',
+                 { alt: 'leadership.widePhoto.imageAlt' }) +
+          '<div class="adm-hint">Clear the address to leave it out.</div>') +
+        wGallery('leadership.photos', 'Row of photos <span class="adm-optional">(optional)</span>',
+          'Up to three side by side; one on its own runs the full width.') +
+        group('Closing',
+          wArea('Words', 'leadership.closing', { rows: 3 }) +
+          '<div class="adm-grid-2">' +
+            wText('Button text', 'leadership.buttonLabel', { optional: true }) +
+            wText('Button link', 'leadership.buttonUrl', { list: true }) +
+          '</div>'), '');
+  }
+
   function editorBody() {
     if (web.page === 'home') return homeEditor();
     if (web.page === 'online') return onlineEditor();
+    if (web.page === 'about') return aboutEditor();
     return sectionsEditor();
   }
 
@@ -3261,7 +3560,9 @@
     var site = S.normaliseAll(previewSite(web.draft));
     var out = [['/', 'Home'], ['/visit/', 'Your First Sunday'], ['/gatherings/', 'Gatherings'],
                ['/church-online/', 'Church Online'], ['/whats-on/', 'What’s On'],
-               ['/next-steps/', 'Next Steps'], ['/about/', 'About'], ['/give/', 'Give'],
+               ['/next-steps/', 'Next Steps'], ['/about/', 'About'],
+               ['/about/#beliefs', 'About — Bible Beliefs'], ['/about/#leadership', 'About — Leadership'],
+               ['/give/', 'Give'],
                ['/pray/', 'Let Us Pray For You / Contact']];
     [['gatherings', '/gatherings/', 'Gatherings'], ['whatson', '/whats-on/', 'What’s On']].forEach(function (pg) {
       site[pg[0]].sections.forEach(function (s) {
@@ -3283,7 +3584,9 @@
     online: 'The video on the Church Online page. Paste this week’s livestream link, check it plays ' +
             'in the preview, and publish.',
     whatson: 'The banner, every section and the announcements on the What’s On page. The site menu ' +
-             'follows what is here.'
+             'follows what is here.',
+    about: 'The Bible Beliefs and Leadership sections of the About page — their words, the leader ' +
+           'cards and every photo.'
   };
 
   function renderWebEditor() {
@@ -3455,7 +3758,7 @@
     if (target.hasAttribute('data-w-image')) syncWebThumb(path, target.value);
     if (path === 'videoUrl') updateYt();
     var host = target.closest('[data-w-item]');
-    if (host && /(^|\.)(title|visible|imageAlt)$/.test(path)) refreshItemHead(host);
+    if (host && /(^|\.)(title|name|visible|imageAlt)$/.test(path)) refreshItemHead(host);
     webChanged();
   }
 
@@ -3533,6 +3836,8 @@
     if (kind === 'detail') return S.blankDetail();
     if (kind === 'button') return S.blankButton('', '', list.length ? 'outline' : 'primary');
     if (kind === 'gallery') return S.blankGalleryPhoto();
+    if (kind === 'belief') return S.blankBelief();
+    if (kind === 'leader') return S.blankLeader();
     return null;
   }
 
@@ -3749,6 +4054,15 @@
   function previewTarget(doc, itemPath) {
     var parts = itemPath.split('.');
     if (web.page === 'online') return doc.getElementById('ytThumb');
+    if (web.page === 'about') {
+      var block = doc.getElementById(parts[0] === 'leadership' ? 'leadership' : 'beliefs');
+      if (block && parts[1] === 'leaders' && parts[2] !== undefined) {
+        var before = (web.draft.leadership.leaders || []).slice(0, +parts[2] + 1)
+          .filter(function (p) { return p.visible !== false; }).length;
+        return block.querySelectorAll('.pastor-card')[before - 1] || block;
+      }
+      return block;
+    }
     if (web.page === 'home') {
       var region = regionElement(doc, parts[0] === 'gatherings' ? 'home-gatherings' : 'home-whats-on');
       if (region && parts[1] === 'cards' && parts[2] !== undefined) {
@@ -3823,10 +4137,7 @@
     }
     web.draft = S.normalise(web.page, web.state.published[web.page]);
     web.open = new WeakMap();
-    if (web.page === 'home') {
-      web.open.set(web.draft.gatherings, true);
-      web.open.set(web.draft.whatsOn, true);
-    }
+    openWebBlocks();
     btn.classList.remove('is-confirm');
     btn.textContent = 'Discard Changes';
     rerenderWebEditor();

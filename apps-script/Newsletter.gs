@@ -17,6 +17,9 @@
  * Configure Brevo from the admin console (Settings > Email Settings), or from the
  * Apps Script editor by running setBrevoKey() once. The key is kept in Script
  * Properties, never in the spreadsheet.
+ *
+ * An issue can also be scheduled to go out later: see "Scheduled sending"
+ * below. setup() installs the five-minute timer that sends them.
  ****************************************************************************/
 
 var BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
@@ -28,6 +31,18 @@ var NL_SEND_CHUNK = 40;
 var NL_STATUSES = ['subscribed', 'unsubscribed', 'bounced'];
 
 var NL_IMAGE_FOLDER = 'WynLife Newsletter Images';
+
+/* Scheduled sending — see the section of that name below. */
+var NL_SCHEDULE_FOLDER = 'WynLife Newsletter Schedule';
+var NL_SCHEDULE_HANDLER = 'runScheduledNewsletters';
+var NL_SCHEDULE_EVERY_MINUTES = 5;
+var NL_SCHEDULE_MAX_DAYS = 90;
+/* A timer run stops starting new chunks after this long, well inside the
+   six-minute ceiling; whatever is left goes in the next run. */
+var NL_RUN_BUDGET_MS = 4.5 * 60 * 1000;
+/* How long a run's claim on the sender lasts if the run dies without
+   letting go of it. Longer than any run can live. */
+var NL_RUNNER_LEASE_MS = 7 * 60 * 1000;
 
 /* ─────────────────────────── Settings ─────────────────────────── */
 
@@ -268,6 +283,7 @@ function apiNlImportRecipients_(session, body) {
 /* ─────────────────────────── Issues ─────────────────────────── */
 
 function newsletterOut_(row, withContent) {
+  var scheduled = nlScheduleDate_(row['Scheduled For']);
   var out = {
     newsletterId: str_(row['Newsletter ID']),
     issueDate:    dateKey_(row['Issue Date']),
@@ -285,7 +301,15 @@ function newsletterOut_(row, withContent) {
     recipientCount: Number(row['Recipient Count']) || 0,
     sentCount:      Number(row['Sent Count']) || 0,
     failedCount:    Number(row['Failed Count']) || 0,
-    lastTestTo:     str_(row['Last Test To'])
+    lastTestTo:     str_(row['Last Test To']),
+    scheduledFor:   scheduled ? nlStamp_(scheduled) : '',
+    scheduledForMs: scheduled ? scheduled.getTime() : 0,
+    scheduledBy:    str_(row['Scheduled By']),
+    sendGroup:      str_(row['Send Group']),
+    /* true while a scheduled send holds its copy of the email: waiting, or
+       part-way out. */
+    fromSchedule:   !!str_(row['Scheduled Copy ID']),
+    scheduleError:  str_(row['Schedule Error'])
   };
   if (withContent) {
     try {
@@ -357,13 +381,54 @@ function apiNlSave_(session, body) {
   };
 
   /* An issue that has gone out is a record of what people received, so saving
-     over it would rewrite history. Editing one starts a new draft instead. */
+     over it would rewrite history. Editing one starts a new draft instead —
+     and so does editing one its schedule is sending right now.
+
+     A scheduled issue that has not gone yet is still being edited, so its
+     waiting copy of the email is replaced with the one the console rendered
+     from these changes. That happens under the lock the timer takes to claim
+     an issue, so a save either reaches the copy that goes out or, if the
+     timer got there first, becomes a new draft. */
+  var gone = '';
   if (str_(body.newsletterId)) {
-    var row = findNewsletterRow_(body.newsletterId);
-    if (str_(row['Status']) !== 'sent') {
+    var saved = nlLocked_(function () {
+      var row = findNewsletterRow_(body.newsletterId);
+      var status = str_(row['Status']);
+      if (status === 'sent') {
+        gone = 'It has already gone out, so your changes were saved as a new draft instead.';
+        return null;
+      }
+      if (status === 'sending' && str_(row['Scheduled Copy ID'])) {
+        gone = 'It had already started going out on its schedule, so your changes ' +
+               'were saved as a new draft instead.';
+        return null;
+      }
+
+      if (status === 'scheduled') {
+        if (!str_(content.subject)) {
+          throw new Error('This newsletter is scheduled to go out, so it needs a subject line.');
+        }
+        if (!str_(body.html)) {
+          throw new Error('This newsletter is scheduled to go out. Reload the page and save ' +
+                          'again, so the scheduled email can be updated with your changes.');
+        }
+        patch['Scheduled Copy ID'] = nlWriteCopy_(row, {
+          subject:   str_(content.subject),
+          issueDate: dateKey_(content.issueDate),
+          html:      String(body.html),
+          text:      String(body.text || '')
+        });
+      }
       updateRow_(SHEETS.newsletters, row._row, patch);
-      return { ok: true, newsletterId: str_(row['Newsletter ID']), message: 'Newsletter saved.' };
-    }
+      return {
+        ok: true,
+        newsletterId: str_(row['Newsletter ID']),
+        message: status === 'scheduled'
+          ? 'Newsletter saved. The scheduled email is updated to match.'
+          : 'Newsletter saved.'
+      };
+    });
+    if (saved) return saved;
   }
 
   var newsletterId = nextId_(SHEETS.newsletters, 'Newsletter ID', 'NLT-');
@@ -372,30 +437,48 @@ function apiNlSave_(session, body) {
   patch['Created By'] = str_(session.email);
   patch['Created At'] = nowIso_();
   appendRow_(SHEETS.newsletters, patch);
-  return { ok: true, newsletterId: newsletterId, message: 'Newsletter saved as a draft.' };
+  return { ok: true, newsletterId: newsletterId, message: gone || 'Newsletter saved as a draft.' };
 }
 
 function apiNlDelete_(session, body) {
   requireCap_(session, 'newsletter');
-  var row = findNewsletterRow_(body.newsletterId);
-  if (str_(row['Status']) === 'sent') {
-    throw new Error('This newsletter has already gone out, so it stays in the history.');
-  }
-  sheet_(SHEETS.newsletters).deleteRow(row._row);
-  return { ok: true, message: 'Draft deleted.' };
+  return nlLocked_(function () {
+    var row = findNewsletterRow_(body.newsletterId);
+    var status = str_(row['Status']);
+    if (status === 'sent') {
+      throw new Error('This newsletter has already gone out, so it stays in the history.');
+    }
+    if (status === 'sending' && str_(row['Scheduled Copy ID'])) {
+      throw new Error('This newsletter is going out on its schedule right now, so it ' +
+                      'stays in the history.');
+    }
+    nlTrashCopy_(row['Scheduled Copy ID']);
+    sheet_(SHEETS.newsletters).deleteRow(row._row);
+    return {
+      ok: true,
+      message: status === 'scheduled'
+        ? 'Scheduled newsletter deleted. It will not be sent.'
+        : 'Draft deleted.'
+    };
+  });
 }
 
 /* ─────────────────────────── Images ─────────────────────────── */
 
 function nlImageFolder_() {
+  return nlFolder_(NL_IMAGE_FOLDER, 'NEWSLETTER_IMAGE_FOLDER_ID');
+}
+
+/** A Drive folder of the script's own, found by the id it remembers or by name. */
+function nlFolder_(name, propKey) {
   var props = nlProps_();
-  var id = str_(props.getProperty('NEWSLETTER_IMAGE_FOLDER_ID'));
+  var id = str_(props.getProperty(propKey));
   if (id) {
     try { return DriveApp.getFolderById(id); } catch (err) { /* recreate below */ }
   }
-  var existing = DriveApp.getFoldersByName(NL_IMAGE_FOLDER);
-  var folder = existing.hasNext() ? existing.next() : DriveApp.createFolder(NL_IMAGE_FOLDER);
-  props.setProperty('NEWSLETTER_IMAGE_FOLDER_ID', folder.getId());
+  var existing = DriveApp.getFoldersByName(name);
+  var folder = existing.hasNext() ? existing.next() : DriveApp.createFolder(name);
+  props.setProperty(propKey, folder.getId());
   return folder;
 }
 
@@ -565,43 +648,41 @@ function apiNlSendTest_(session, body) {
   };
 }
 
-/**
- * Sends one chunk of the real thing and reports where to pick up from. The
- * console calls this repeatedly until `done` comes back true, which keeps
- * each request well inside Apps Script's six-minute ceiling.
- */
-function apiNlSend_(session, body) {
-  requireCap_(session, 'newsletter');
-  var settings = nlRequireSendable_(body);
-  var started = Date.now();
-
-  var group = str_(body.group);
-  var queue = readRows_(SHEETS.recipients).filter(function (row) {
+/** Everyone a send goes to, in sheet order — the order its chunks walk. */
+function nlQueue_(group) {
+  return readRows_(SHEETS.recipients).filter(function (row) {
     if (str_(row['Status']).toLowerCase() !== 'subscribed') return false;
     if (!nlValidEmail_(row['Email'])) return false;
     if (!group) return true;
     return nlGroupList_(row['Groups']).indexOf(group) !== -1;
   });
+}
 
-  if (!queue.length) {
-    throw new Error(group
-      ? 'Nobody on the list is subscribed in the "' + group + '" group.'
-      : 'Nobody on the list is subscribed yet. Add recipients first.');
-  }
+function nlEmptyQueueError_(group) {
+  return new Error(group
+    ? 'Nobody on the list is subscribed in the "' + group + '" group.'
+    : 'Nobody on the list is subscribed yet. Add recipients first.');
+}
 
-  var offset = Math.max(0, parseInt(body.offset, 10) || 0);
+/**
+ * Sends recipients offset … offset + NL_SEND_CHUNK of the queue, logs each
+ * one, and rolls the running totals onto the issue. Send Now calls this once
+ * per request from the console; a scheduled send calls it in a loop.
+ *
+ * send: { settings, newsletterId, issueDate, subject, html, text, sentBy }
+ */
+function nlSendChunk_(send, queue, offset) {
   var slice = queue.slice(offset, offset + NL_SEND_CHUNK);
 
-  var requests = [], unsubs = [];
+  var requests = [];
   slice.forEach(function (row) {
     var unsub = nlUnsubscribeUrl_(row);
-    unsubs.push(unsub);
     var name = [str_(row['First Name']), str_(row['Last Name'])].join(' ').trim();
-    requests.push(nlBrevoRequest_(settings,
+    requests.push(nlBrevoRequest_(send.settings,
       name ? { email: str_(row['Email']), name: name } : { email: str_(row['Email']) },
-      str_(body.subject),
-      nlPersonalise_(body.html, row, unsub),
-      nlPersonalise_(body.text, row, unsub),
+      send.subject,
+      nlPersonalise_(send.html, row, unsub),
+      nlPersonalise_(send.text, row, unsub),
       unsub));
   });
 
@@ -618,15 +699,15 @@ function apiNlSend_(session, body) {
       'Last Send Result': result.ok ? 'sent' : 'failed'
     });
     log.push({
-      'Newsletter ID': str_(body.newsletterId),
-      'Issue Date': dateKey_(body.issueDate),
-      'Subject': str_(body.subject),
+      'Newsletter ID': str_(send.newsletterId),
+      'Issue Date': dateKey_(send.issueDate),
+      'Subject': str_(send.subject),
       'Email': str_(row['Email']),
       'Kind': 'newsletter',
       'Result': result.ok ? 'sent' : 'failed',
       'Provider Message ID': result.messageId || '',
       'Error': result.error || '',
-      'Sent By': str_(session.email),
+      'Sent By': str_(send.sentBy),
       'Sent At': stamp
     });
   });
@@ -637,35 +718,489 @@ function apiNlSend_(session, body) {
 
   /* Roll the running totals onto the issue as each chunk lands, so a send
      that is interrupted still shows how far it got. */
-  if (str_(body.newsletterId)) {
+  if (str_(send.newsletterId)) {
     try {
-      var row = findNewsletterRow_(body.newsletterId);
-      var patch = {
+      var issue = findNewsletterRow_(send.newsletterId);
+      updateRow_(SHEETS.newsletters, issue._row, {
         'Recipient Count': queue.length,
-        'Sent Count':   (offset ? Number(row['Sent Count']) || 0 : 0) + sent,
-        'Failed Count': (offset ? Number(row['Failed Count']) || 0 : 0) + failed,
+        'Sent Count':   (offset ? Number(issue['Sent Count']) || 0 : 0) + sent,
+        'Failed Count': (offset ? Number(issue['Failed Count']) || 0 : 0) + failed,
+        'Send Offset':  nextOffset,
         'Status': done ? 'sent' : 'sending',
-        'Sent By': str_(session.email),
+        'Sent By': str_(send.sentBy),
         'Sent At': stamp
-      };
-      updateRow_(SHEETS.newsletters, row._row, patch);
+      });
     } catch (err) { /* an unsaved draft has no row yet */ }
   }
 
   return {
-    ok: true,
     total: queue.length,
     offset: offset,
     nextOffset: nextOffset,
     done: done,
     sent: sent,
     failed: failed,
-    errors: errors.slice(0, 10),
-    elapsedMs: Date.now() - started,
-    message: done
-      ? 'Newsletter sent.'
-      : 'Sent ' + nextOffset + ' of ' + queue.length + '…'
+    errors: errors
   };
+}
+
+/**
+ * Sends one chunk of the real thing and reports where to pick up from. The
+ * console calls this repeatedly until `done` comes back true, which keeps
+ * each request well inside Apps Script's six-minute ceiling.
+ */
+function apiNlSend_(session, body) {
+  requireCap_(session, 'newsletter');
+  var settings = nlRequireSendable_(body);
+  var started = Date.now();
+  var offset = Math.max(0, parseInt(body.offset, 10) || 0);
+
+  var group = str_(body.group);
+  var queue = nlQueue_(group);
+  if (!queue.length) throw nlEmptyQueueError_(group);
+
+  /* Send Now on a scheduled issue sends it now instead of later. Checked
+     after the list, so a send that cannot start leaves the schedule alone. */
+  if (!offset && str_(body.newsletterId)) nlTakeOverFromSchedule_(body.newsletterId);
+
+  var result = nlSendChunk_({
+    settings: settings,
+    newsletterId: str_(body.newsletterId),
+    issueDate: body.issueDate,
+    subject: str_(body.subject),
+    html: body.html,
+    text: body.text,
+    sentBy: session.email
+  }, queue, offset);
+
+  return {
+    ok: true,
+    total: result.total,
+    offset: result.offset,
+    nextOffset: result.nextOffset,
+    done: result.done,
+    sent: result.sent,
+    failed: result.failed,
+    errors: result.errors.slice(0, 10),
+    elapsedMs: Date.now() - started,
+    message: result.done
+      ? 'Newsletter sent.'
+      : 'Sent ' + result.nextOffset + ' of ' + result.total + '…'
+  };
+}
+
+/* ─────────────────────────── Scheduled sending ───────────────────────────
+ *
+ * A scheduled issue is the same send as Send Now, made later by a timer
+ * instead of by the console. The email is rendered in the browser, because
+ * the designs live only in newsletter-templates.js; so the console renders it
+ * when the issue is scheduled, and again every time a scheduled issue is
+ * saved, and the script keeps that copy as a file in the Drive folder
+ * NL_SCHEDULE_FOLDER until it has gone. The mailing list is read when it
+ * goes, so anyone who unsubscribes in the meantime is left off.
+ *
+ * Status:  draft → scheduled → sending → sent
+ *          (Cancel Schedule puts it back to draft; so does a send that cannot
+ *          start at all — no Brevo key, nobody subscribed — with the reason in
+ *          Schedule Error.)
+ *
+ * runScheduledNewsletters runs every five minutes from the time-driven
+ * trigger setup() installs. Most runs find nothing due and stop after reading
+ * one Script Property (NL_NEXT_DUE), without opening the sheet. A send too
+ * big for one run carries on in the next from Send Offset.
+ *
+ * The script lock is only ever held for a moment — to claim an issue, or to
+ * change one — never for the length of a send, because the Sunday School
+ * kiosk takes the same lock to sign children in. Two timer runs are kept
+ * apart by a lease in Script Properties (NL_RUNNER) instead.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+/** Schedules a saved issue: keeps the console's rendered copy and the time. */
+function apiNlSchedule_(session, body) {
+  requireCap_(session, 'newsletter');
+  nlRequireSendable_(body);
+  if (!str_(body.newsletterId)) throw new Error('Save the newsletter before scheduling it.');
+  if (!nlSchedulerInstalled_()) {
+    throw new Error('Scheduled sending is not switched on yet. An administrator needs to ' +
+                    'run setup() once from the Apps Script editor.');
+  }
+
+  var when = new Date(Number(body.sendAt));
+  if (!body.sendAt || isNaN(when.getTime())) {
+    throw new Error('Choose the date and time it should go out.');
+  }
+  if (when.getTime() < Date.now() + 2 * 60 * 1000) {
+    throw new Error('Choose a time at least a few minutes from now, or send it now instead.');
+  }
+  if (when.getTime() > Date.now() + NL_SCHEDULE_MAX_DAYS * 24 * 60 * 60 * 1000) {
+    throw new Error('That is more than ' + NL_SCHEDULE_MAX_DAYS + ' days away. ' +
+                    'Choose a nearer date.');
+  }
+
+  var group = str_(body.group);
+  var queue = nlQueue_(group);
+  if (!queue.length) throw nlEmptyQueueError_(group);
+
+  return nlLocked_(function () {
+    var row = findNewsletterRow_(body.newsletterId);
+    var status = str_(row['Status']);
+    if (status === 'sent') throw new Error('This newsletter has already gone out.');
+    if (status === 'sending') {
+      throw new Error('This newsletter has already started going out. Check the ' +
+                      'Newsletter Send Log before sending it again.');
+    }
+
+    var copyId = nlWriteCopy_(row, {
+      subject:   str_(body.subject),
+      issueDate: dateKey_(body.issueDate),
+      html:      String(body.html),
+      text:      String(body.text || '')
+    });
+    updateRow_(SHEETS.newsletters, row._row, {
+      'Status':            'scheduled',
+      'Scheduled For':     nlStamp_(when),
+      'Scheduled By':      str_(session.email),
+      'Send Group':        group,
+      'Scheduled Copy ID': copyId,
+      'Send Offset':       0,
+      'Schedule Error':    ''
+    });
+    nlNoteDue_(when.getTime());
+
+    return {
+      ok: true,
+      newsletterId: str_(row['Newsletter ID']),
+      scheduledFor: nlStamp_(when),
+      scheduledForMs: when.getTime(),
+      recipients: queue.length,
+      message: 'Newsletter scheduled.'
+    };
+  });
+}
+
+/** Cancel Schedule: back to a draft, and the waiting copy is thrown away. */
+function apiNlUnschedule_(session, body) {
+  requireCap_(session, 'newsletter');
+  return nlLocked_(function () {
+    var row = findNewsletterRow_(body.newsletterId);
+    var status = str_(row['Status']);
+    if (status === 'sending' && str_(row['Scheduled Copy ID'])) {
+      throw new Error('Too late — it has started going out (' +
+                      (Number(row['Sent Count']) || 0) + ' sent so far).');
+    }
+    if (status !== 'scheduled') {
+      return { ok: true, message: 'This newsletter was not scheduled.' };
+    }
+    nlClearSchedule_(row);
+    return { ok: true, message: 'Schedule cancelled. The newsletter is a draft again and will not go out.' };
+  });
+}
+
+/** Send Now pressed on a scheduled issue: the console's send replaces the timer's. */
+function nlTakeOverFromSchedule_(newsletterId) {
+  nlLocked_(function () {
+    var row;
+    try { row = findNewsletterRow_(newsletterId); } catch (err) { return; }
+    var status = str_(row['Status']);
+    if (status === 'sending' && str_(row['Scheduled Copy ID'])) {
+      throw new Error('This newsletter is already going out on its schedule (' +
+                      (Number(row['Sent Count']) || 0) + ' sent so far). Check the ' +
+                      'history in a few minutes.');
+    }
+    if (status === 'scheduled') {
+      nlClearSchedule_(row);
+    } else if (str_(row['Schedule Error'])) {
+      /* A schedule that stopped earlier is old news once it is sent by hand. */
+      updateRow_(SHEETS.newsletters, row._row, { 'Schedule Error': '' });
+    }
+  });
+}
+
+/**
+ * The timer. Installed by setup(); runs every NL_SCHEDULE_EVERY_MINUTES as
+ * the account that ran setup(). Safe to run by hand from the editor.
+ */
+function runScheduledNewsletters() {
+  var props = nlProps_();
+  var due = Number(props.getProperty('NL_NEXT_DUE')) || 0;
+  if (!due || due > Date.now()) return;
+
+  if (!nlTakeRunnerLease_()) return;
+  var started = Date.now();
+  try {
+    var ids = readRows_(SHEETS.newsletters).filter(function (row) {
+      var status = str_(row['Status']);
+      if (status === 'sending') return !!str_(row['Scheduled Copy ID']);
+      if (status !== 'scheduled') return false;
+      var when = nlScheduleDate_(row['Scheduled For']);
+      return !!when && when.getTime() <= Date.now();
+    }).map(function (row) { return str_(row['Newsletter ID']); });
+
+    for (var i = 0; i < ids.length; i++) {
+      if (Date.now() - started > NL_RUN_BUDGET_MS) break;
+      nlRunScheduledIssue_(ids[i], started);
+    }
+  } finally {
+    try { nlRefreshDue_(); } finally { props.deleteProperty('NL_RUNNER'); }
+  }
+}
+
+/** Claims one due issue, then sends chunks until it is done or time is up. */
+function nlRunScheduledIssue_(newsletterId, started) {
+  try {
+    /* Claim it and read its copy in one step under the lock, so a save made
+       at the same moment either lands in this copy or becomes a new draft. */
+    var job = nlLocked_(function () {
+      var row = findNewsletterRow_(newsletterId);
+      var status = str_(row['Status']);
+      var copyId = str_(row['Scheduled Copy ID']);
+      if (!copyId) return null;
+      if (status === 'scheduled') {
+        var when = nlScheduleDate_(row['Scheduled For']);
+        if (!when || when.getTime() > Date.now()) return null; /* moved later meanwhile */
+        updateRow_(SHEETS.newsletters, row._row, {
+          'Status': 'sending',
+          'Send Offset': 0,
+          'Sent Count': 0,
+          'Failed Count': 0,
+          'Sent By': str_(row['Scheduled By']),
+          'Sent At': nowIso_()
+        });
+        row['Send Offset'] = 0;
+      } else if (status !== 'sending') {
+        return null;
+      }
+      return {
+        copy:   nlReadCopy_(copyId),
+        group:  str_(row['Send Group']),
+        sentBy: str_(row['Scheduled By']),
+        offset: Number(row['Send Offset']) || 0
+      };
+    });
+    if (!job) return;
+
+    var settings = nlSettings_();
+    if (!settings.apiKey) {
+      throw nlFatal_('No Brevo API key is configured. An administrator needs to add ' +
+                     'one under Settings > Email Settings.');
+    }
+    if (!str_(job.copy.subject) || !str_(job.copy.html)) {
+      throw nlFatal_('The scheduled email has no subject line or no content.');
+    }
+    var queue = nlQueue_(job.group);
+    if (!queue.length) throw nlFatal_(nlEmptyQueueError_(job.group).message);
+
+    var send = {
+      settings: settings,
+      newsletterId: newsletterId,
+      issueDate: job.copy.issueDate,
+      subject: str_(job.copy.subject),
+      html: job.copy.html,
+      text: job.copy.text,
+      sentBy: job.sentBy
+    };
+    /* Stop before a chunk that might not finish inside the budget — allowing
+       for the slowest one so far — and let the next run carry on. */
+    var offset = job.offset;
+    var slowest = 0;
+    while (offset < queue.length) {
+      if (Date.now() - started + slowest > NL_RUN_BUDGET_MS) return;
+      var chunkStarted = Date.now();
+      offset = nlSendChunk_(send, queue, offset).nextOffset;
+      slowest = Math.max(slowest, Date.now() - chunkStarted);
+    }
+
+    nlLocked_(function () {
+      var row = findNewsletterRow_(newsletterId);
+      nlTrashCopy_(row['Scheduled Copy ID']);
+      updateRow_(SHEETS.newsletters, row._row, {
+        'Status': 'sent',
+        'Scheduled Copy ID': '',
+        'Schedule Error': ''
+      });
+    });
+  } catch (err) {
+    nlScheduleProblem_(newsletterId, err);
+  }
+}
+
+/**
+ * Notes what went wrong on the issue, where the history shows it. A problem
+ * that will not fix itself (err.fatal) ends the schedule — the issue goes
+ * back to a draft, or stays "sending" with its counts if some had already
+ * gone. Anything else — a busy sheet, a Drive hiccup — is tried again next run.
+ */
+function nlScheduleProblem_(newsletterId, err) {
+  var message = (err && err.message) || String(err);
+  var when = Utilities.formatDate(new Date(), tz_(), 'EEE d MMM, h:mm a');
+  console.error('Scheduled newsletter ' + newsletterId + ': ' + message);
+  try {
+    nlLocked_(function () {
+      var row = findNewsletterRow_(newsletterId);
+      if (!(err && err.fatal)) {
+        updateRow_(SHEETS.newsletters, row._row, {
+          'Schedule Error': when + ' — will try again: ' + message
+        });
+        return;
+      }
+      var someWent = (Number(row['Sent Count']) || 0) + (Number(row['Failed Count']) || 0) > 0;
+      nlTrashCopy_(row['Scheduled Copy ID']);
+      var patch = {
+        'Status': someWent ? 'sending' : 'draft',
+        'Scheduled Copy ID': '',
+        'Schedule Error': when + ' — scheduled send stopped: ' + message
+      };
+      if (!someWent) {
+        patch['Scheduled For'] = '';
+        patch['Send Group'] = '';
+      }
+      updateRow_(SHEETS.newsletters, row._row, patch);
+    });
+  } catch (inner) { /* deleted meanwhile, or the sheet is busy — the next run looks again */ }
+}
+
+function nlFatal_(message) {
+  var err = new Error(message);
+  err.fatal = true;
+  return err;
+}
+
+/* ── Schedule helpers ── */
+
+/** Runs fn holding the script lock — briefly; see the section comment. */
+function nlLocked_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('The sheet is busy. Please try again in a moment.');
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function nlTakeRunnerLease_() {
+  return nlLocked_(function () {
+    var props = nlProps_();
+    var held = Number(props.getProperty('NL_RUNNER')) || 0;
+    if (held && Date.now() - held < NL_RUNNER_LEASE_MS) return false;
+    props.setProperty('NL_RUNNER', String(Date.now()));
+    return true;
+  });
+}
+
+/** Brings the timer's next look forward to `ms` if that is sooner. Call under the lock. */
+function nlNoteDue_(ms) {
+  var props = nlProps_();
+  var due = Number(props.getProperty('NL_NEXT_DUE')) || 0;
+  if (!due || ms < due) props.setProperty('NL_NEXT_DUE', String(ms));
+}
+
+/** Works out from the sheet when the timer next has anything to do. */
+function nlRefreshDue_() {
+  nlLocked_(function () {
+    var next = 0;
+    readRows_(SHEETS.newsletters).forEach(function (row) {
+      var status = str_(row['Status']);
+      var at = 0;
+      if (status === 'sending' && str_(row['Scheduled Copy ID'])) {
+        at = Date.now(); /* part-way out: carry on next run */
+      } else if (status === 'scheduled') {
+        var when = nlScheduleDate_(row['Scheduled For']);
+        if (when) at = when.getTime();
+      }
+      if (at && (!next || at < next)) next = at;
+    });
+    var props = nlProps_();
+    if (next) props.setProperty('NL_NEXT_DUE', String(next));
+    else props.deleteProperty('NL_NEXT_DUE');
+  });
+}
+
+/** Back to a draft. Call under the lock. */
+function nlClearSchedule_(row) {
+  nlTrashCopy_(row['Scheduled Copy ID']);
+  updateRow_(SHEETS.newsletters, row._row, {
+    'Status': 'draft',
+    'Scheduled For': '',
+    'Scheduled By': '',
+    'Send Group': '',
+    'Scheduled Copy ID': '',
+    'Schedule Error': ''
+  });
+}
+
+/** Writes the copy of the email a schedule will send; returns its file id. */
+function nlWriteCopy_(row, copy) {
+  var json = JSON.stringify(copy);
+  var fileId = str_(row['Scheduled Copy ID']);
+  if (fileId) {
+    try {
+      var file = DriveApp.getFileById(fileId);
+      if (!file.isTrashed()) {
+        file.setContent(json);
+        return fileId;
+      }
+    } catch (err) { /* gone — write a new one below */ }
+  }
+  var name = str_(row['Newsletter ID']) + ' scheduled email.json';
+  return nlFolder_(NL_SCHEDULE_FOLDER, 'NEWSLETTER_SCHEDULE_FOLDER_ID')
+    .createFile(name, json, MimeType.PLAIN_TEXT).getId();
+}
+
+function nlReadCopy_(fileId) {
+  try {
+    var copy = JSON.parse(DriveApp.getFileById(str_(fileId)).getBlob().getDataAsString('UTF-8'));
+    if (copy && copy.html) return copy;
+  } catch (err) { /* reported below */ }
+  throw nlFatal_('The saved copy of the email could not be read from the Drive folder "' +
+                 NL_SCHEDULE_FOLDER + '". Open the newsletter and schedule it again.');
+}
+
+function nlTrashCopy_(fileId) {
+  if (!str_(fileId)) return;
+  try { DriveApp.getFileById(str_(fileId)).setTrashed(true); } catch (err) { /* already gone */ }
+}
+
+/** 'yyyy-MM-ddTHH:mm:ss' in the spreadsheet's time zone, like every other stamp. */
+function nlStamp_(date) {
+  return Utilities.formatDate(date, tz_(), "yyyy-MM-dd'T'HH:mm:ss");
+}
+
+/** Reads Scheduled For back, whether the sheet kept it as text or made it a date. */
+function nlScheduleDate_(value) {
+  if (!value) return null;
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    return isNaN(value.getTime()) ? null : value;
+  }
+  var m = String(value).trim().match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  try {
+    return Utilities.parseDate(m[1] + '-' + m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5] + ':' +
+                               (m[6] || '00'), tz_(), 'yyyy-MM-dd HH:mm:ss');
+  } catch (err) {
+    return null;
+  }
+}
+
+function nlSchedulerInstalled_() {
+  return ScriptApp.getProjectTriggers().some(function (trigger) {
+    return trigger.getHandlerFunction() === NL_SCHEDULE_HANDLER;
+  });
+}
+
+/** Called by setup(). Installs the timer once; re-running changes nothing. */
+function nlInstallScheduler_() {
+  var message = 'Newsletter scheduler already installed.';
+  if (!nlSchedulerInstalled_()) {
+    ScriptApp.newTrigger(NL_SCHEDULE_HANDLER)
+      .timeBased()
+      .everyMinutes(NL_SCHEDULE_EVERY_MINUTES)
+      .create();
+    message = 'Installed the newsletter scheduler (checks every ' +
+              NL_SCHEDULE_EVERY_MINUTES + ' minutes).';
+  }
+  nlRefreshDue_();
+  return message;
 }
 
 /* ─────────────────────────── Unsubscribe page ─────────────────────────── */
