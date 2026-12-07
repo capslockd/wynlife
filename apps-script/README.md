@@ -317,7 +317,7 @@ under you.
 
 | Column | Notes |
 |---|---|
-| Page | `home`, `gatherings`, `online` or `whatson` |
+| Page | `home`, `gatherings`, `online`, `whatson` or `about` |
 | Draft JSON | what the editor holds, saved as the moderator types |
 | Draft Updated By / Draft Updated At | who saved it last |
 | Published JSON | what is on the live site |
@@ -493,6 +493,7 @@ The **Website** menu edits these parts of the public site:
 | **Gatherings** | The banner and every section — text, pictures, details box, buttons, photo row; add, remove, reorder, hide |
 | **Church Online** | The YouTube link of the latest livestream, the player's caption and picture |
 | **What's On** | The banner, every section, and the *Other Announcements* notices |
+| **About** | The *Our Bible Beliefs* section (words, the list of beliefs, the photos beside it) and the *Leadership* section (words, a card for each leader, the wide photo, the photo row, the closing line and button). The rest of the About page — the banner and *About Us* — is still edited in `about.html` |
 
 The home page's **Sunday School** panel is not edited on its own: it is made
 from the Sunday School section of the Gatherings page (its introduction, this

@@ -8,6 +8,7 @@
      Gatherings     the banner and every section
      Church Online  the latest livestream
      What's On      the banner, every section and the announcements
+     About          the Bible Beliefs and Leadership sections, words and photos
 
    Each of those lives in its page between a pair of comments:
 
@@ -29,7 +30,8 @@ window.WynSite = (function () {
     { key: 'home',       label: 'Home Page',     path: '/',               file: 'index.html' },
     { key: 'gatherings', label: 'Gatherings',    path: '/gatherings/',    file: 'gatherings.html' },
     { key: 'online',     label: 'Church Online', path: '/church-online/', file: 'church-online.html' },
-    { key: 'whatson',    label: 'What’s On', path: '/whats-on/',      file: 'whats-on.html' }
+    { key: 'whatson',    label: 'What’s On', path: '/whats-on/',      file: 'whats-on.html' },
+    { key: 'about',      label: 'About',         path: '/about/',         file: 'about.html' }
   ];
 
   /* Every region the console writes, and the pages whose content it is drawn
@@ -47,6 +49,8 @@ window.WynSite = (function () {
     'whatson-hero':        ['whatson'],
     'whatson-subnav':      ['whatson'],
     'whatson-sections':    ['whatson'],
+    'about-beliefs':       ['about'],
+    'about-leadership':    ['about'],
     'menu-gatherings':     ['gatherings'],
     'menu-whatson':        ['whatson'],
     'footer-gatherings':   ['gatherings']
@@ -700,6 +704,99 @@ window.WynSite = (function () {
     return print(el('a', linkAttrs(href, 'btn btn-outline'), online.buttonLabel || 'Watch Latest Service'));
   }
 
+  /* ── About ──────────────────────────────────────────────────────────── */
+
+  /** Up to three photos side by side, as under the leadership cards. */
+  function photoRow(list) {
+    var photos = (list || []).filter(function (p) { return p && safeImage(p.image); });
+    if (!photos.length) return null;
+    if (photos.length === 1) {
+      return el('div', { 'class': 'mt-32' }, picture(photos[0].image, photos[0].imageAlt, 'photo-full'));
+    }
+    return el('div', { 'class': (photos.length === 2 ? 'photo-grid-2' : 'photo-grid-3') + ' mt-32' },
+      photos.map(function (p) { return picture(p.image, p.imageAlt, 'photo-grid-img'); }));
+  }
+
+  function beliefItem(item) {
+    var words = [];
+    if (has(item.title)) words.push(el('strong', null, item.title));
+    if (has(item.title) && has(item.text)) words.push(' — ');
+    if (has(item.text)) words.push(raw(inline(item.text)));
+    return oneLine(el('div', { 'class': 'belief-item' }, [
+      el('span', { 'class': 'belief-icon' }, raw('&#10022;')),
+      el('span', null, words)
+    ]));
+  }
+
+  /**
+   * Our Bible Beliefs: the words and the list on the left, photos stacked on
+   * the right. With no photos the list runs the full width.
+   */
+  function aboutBeliefsRegion(b) {
+    var items = (b.items || []).filter(function (item) {
+      return item && (has(item.title) || has(item.text));
+    });
+    var words = el('div', null, [
+      has(b.label) ? el('div', { 'class': 'section-label' }, b.label) : null,
+      el('h2', { 'class': 'section-title' }, b.title),
+      el('hr', { 'class': 'divider' }),
+      bodyParas(b.intro, 'section-body', 'section-body mt-16'),
+      items.length ? el('div', { 'class': 'belief-list mt-24' }, items.map(beliefItem)) : null
+    ]);
+    var photos = (b.photos || []).filter(function (p) { return p && safeImage(p.image); });
+    var body = !photos.length ? words
+      : el('div', { 'class': 'two-col', style: 'align-items:start;' }, [
+          words,
+          el('div', null, photos.map(function (p, i) {
+            return picture(p.image, p.imageAlt, 'photo-third', false, i ? 'margin-top:12px;' : null);
+          }))
+        ]);
+    return print(el('div', { 'class': 'section-block', id: 'beliefs' }, body));
+  }
+
+  function leaderCard(person) {
+    return el('div', { 'class': 'pastor-card' }, [
+      picture(person.image, person.imageAlt, 'pastor-photo'),
+      el('div', { 'class': 'pastor-info' }, [
+        has(person.role) ? el('div', { 'class': 'pastor-role' }, person.role) : null,
+        has(person.name) ? el('div', { 'class': 'pastor-name' }, person.name) : null,
+        bodyParas(person.bio, 'pastor-bio', 'pastor-bio mt-8')
+      ])
+    ]);
+  }
+
+  /**
+   * Leadership: the heading, a card for each leader (more than one wrap side
+   * by side), a wide photo, a row of photos, then a closing line and button.
+   */
+  function aboutLeadershipRegion(l) {
+    var leaders = live(l.leaders).filter(function (person) {
+      return has(person.name) || safeImage(person.image);
+    });
+    var button = has(l.buttonLabel) && safeUrl(l.buttonUrl)
+      ? buttonEl({ label: l.buttonLabel, url: l.buttonUrl, style: 'primary' }, '') : null;
+    var closing = paragraphs(l.closing).map(function (para) {
+      return el('p', { style: 'font-size:1rem;color:var(--gray);max-width:560px;margin:0 auto 24px;' },
+                raw(inline(para)));
+    });
+    return print(el('div', { 'class': 'section-block section-bleed-gray', id: 'leadership' }, [
+      el('div', { 'class': 'text-center mb-32' }, [
+        has(l.label) ? el('div', { 'class': 'section-label' }, l.label) : null,
+        el('h2', { 'class': 'section-title' }, l.title),
+        el('hr', { 'class': 'divider' }),
+        bodyParas(l.intro, 'section-body', 'section-body mt-16')
+      ]),
+      leaders.length
+        ? el('div', { style: 'display:flex;justify-content:center;margin-bottom:56px;' +
+                             (leaders.length > 1 ? 'flex-wrap:wrap;gap:32px;' : '') },
+             leaders.map(leaderCard))
+        : null,
+      picture(l.widePhoto.image, l.widePhoto.imageAlt, 'photo-full', false, 'margin-bottom:32px;'),
+      photoRow(l.photos),
+      closing.length || button ? el('div', { 'class': 'text-center mt-32' }, [closing, button]) : null
+    ]));
+  }
+
   /* ── Rendering a whole site ─────────────────────────────────────────── */
 
   /** Every region, as HTML, for a site made of one content object per page. */
@@ -719,6 +816,8 @@ window.WynSite = (function () {
       'whatson-hero':        heroRegion(w.hero),
       'whatson-subnav':      subnavRegion(w.sections),
       'whatson-sections':    sectionsRegion(w.sections, 'start'),
+      'about-beliefs':       aboutBeliefsRegion(s.about.beliefs),
+      'about-leadership':    aboutLeadershipRegion(s.about.leadership),
       'menu-gatherings':     menuRegion('/gatherings/', g.sections),
       'menu-whatson':        menuRegion('/whats-on/', w.sections),
       'footer-gatherings':   footerRegion('/gatherings/', g.sections)
@@ -781,6 +880,14 @@ window.WynSite = (function () {
 
   function blankGalleryPhoto() {
     return { image: '', imageAlt: '' };
+  }
+
+  function blankBelief() {
+    return { title: '', text: '' };
+  }
+
+  function blankLeader() {
+    return { visible: true, image: '', imageAlt: '', role: '', name: '', bio: '' };
   }
 
   function blankCard(fit) {
@@ -1111,6 +1218,60 @@ window.WynSite = (function () {
           }),
           blankAnnouncements()
         ]
+      },
+
+      about: {
+        beliefs: {
+          label: 'What We Believe',
+          title: 'Our Bible Beliefs',
+          intro: 'WynLife Church is grounded in the historic Christian faith as revealed in ' +
+                 'Scripture. We hold to the following core beliefs:',
+          items: [
+            { title: 'The Bible', text: 'The Scriptures of the Old and New Testaments are the ' +
+              'inspired, infallible, and authoritative Word of God.' },
+            { title: 'The Trinity', text: 'There is one God, eternally existing in three persons: ' +
+              'Father, Son, and Holy Spirit.' },
+            { title: 'Jesus Christ', text: 'We believe in the deity, virgin birth, sinless life, ' +
+              'substitutionary death, bodily resurrection, and ascension of Jesus Christ.' },
+            { title: 'Salvation', text: 'Salvation is by grace through faith in Jesus Christ alone, ' +
+              'not by works. All who repent and trust in Christ are saved and given eternal life.' },
+            { title: 'The Church', text: 'The Church is the body of Christ, called to worship God, ' +
+              'grow in discipleship, and serve the world with the gospel.' },
+            { title: 'The Holy Spirit', text: 'The Holy Spirit indwells every believer, empowering ' +
+              'them to live a godly life and to serve effectively for the Kingdom of God.' },
+            { title: 'The Return of Christ', text: 'We believe in the personal, visible return of ' +
+              'Jesus Christ to establish His Kingdom and judge the living and the dead.' }
+          ],
+          photos: [
+            { image: '/assets/about/bible_study.JPG', imageAlt: 'Bible Study' },
+            { image: '/assets/about/worship.JPG', imageAlt: 'Worship' }
+          ]
+        },
+        leadership: {
+          label: 'Our People',
+          title: 'Leadership',
+          intro: 'WynLife is led by a committed team of pastors and leaders who are passionate ' +
+                 'about God\'s mission in Melbourne\'s west.',
+          leaders: [
+            merge(blankLeader(), {
+              image: '/assets/about/head_pastor.JPG', imageAlt: 'Ps Jimm and Pynqi Gorgonia',
+              role: 'Lead Pastor', name: 'Ps Jimm & Pynqi Gorgonia',
+              bio: 'Ps Jimm and his wife Pynqi lead WynLife Church with a passionate heart for the ' +
+                   'Wyndham community. Together they serve our church family and are committed to ' +
+                   'seeing people come to know Jesus and grow in faith.'
+            })
+          ],
+          widePhoto: { image: '/assets/about/congregation.JPG', imageAlt: 'WynLife Church Congregation' },
+          photos: [
+            { image: '/assets/about/leadership_team.JPG', imageAlt: 'Leadership Team' },
+            { image: '/assets/about/leadership_2.JPG', imageAlt: 'Pastoral Team' },
+            { image: '/assets/about/leadership_3.JPG', imageAlt: 'Church Leaders' }
+          ],
+          closing: 'Our pastoral team is here to serve you. We\'d love to meet you — please don\'t ' +
+                   'hesitate to introduce yourself after a Sunday service or reach out to us.',
+          buttonLabel: 'Contact Our Team',
+          buttonUrl: '/pray/'
+        }
       }
     };
   }
@@ -1195,6 +1356,16 @@ window.WynSite = (function () {
       };
     }
     if (pageKey === 'online') return merge(base, c);
+    if (pageKey === 'about') {
+      var beliefs = merge(base.beliefs, c.beliefs);
+      beliefs.items = list(beliefs.items, blankBelief);
+      beliefs.photos = list(beliefs.photos, blankGalleryPhoto);
+      var leadership = merge(base.leadership, c.leadership);
+      leadership.leaders = list(leadership.leaders, blankLeader);
+      leadership.widePhoto = merge(blankGalleryPhoto(), leadership.widePhoto);
+      leadership.photos = list(leadership.photos, blankGalleryPhoto);
+      return { beliefs: beliefs, leadership: leadership };
+    }
     return {
       hero: merge(base.hero, c.hero),
       sections: normaliseSections(c.sections || base.sections)
@@ -1260,6 +1431,30 @@ window.WynSite = (function () {
                     'https://www.youtube.com/live/… or https://youtu.be/….');
       }
       image(c.image, c.imageAlt, 'player picture');
+      return { errors: errors, warnings: warnings };
+    }
+
+    if (pageKey === 'about') {
+      var b = c.beliefs;
+      var l = c.leadership;
+      if (!has(b.title)) errors.push('The Bible Beliefs section needs a heading.');
+      if (!has(l.title)) errors.push('The Leadership section needs a heading.');
+      words(b.intro, 'Bible Beliefs');
+      b.items.forEach(function (item, i) {
+        words(item.text, 'belief ' + (i + 1) + (has(item.title) ? ', ' + item.title : ''));
+      });
+      b.photos.forEach(function (p, i) { image(p.image, p.imageAlt, 'Bible Beliefs photo ' + (i + 1)); });
+      words(l.intro, 'Leadership');
+      live(l.leaders).forEach(function (person, i) {
+        var name = 'leader ' + (i + 1) + (has(person.name) ? ', ' + person.name : '');
+        if (!has(person.name)) warnings.push('A leader card has no name' + where(name) + '.');
+        words(person.bio, name);
+        image(person.image, person.imageAlt, name);
+      });
+      image(l.widePhoto.image, l.widePhoto.imageAlt, 'Leadership wide photo');
+      l.photos.forEach(function (p, i) { image(p.image, p.imageAlt, 'Leadership photo ' + (i + 1)); });
+      words(l.closing, 'Leadership closing words');
+      link(l.buttonUrl, 'Leadership button');
       return { errors: errors, warnings: warnings };
     }
 
@@ -1344,6 +1539,12 @@ window.WynSite = (function () {
       var rest = merge(a, { videoUrl: '' });
       if (!same(rest, merge(b, { videoUrl: '' }))) parts.push('Player details');
       return parts.join('; ') || 'No changes';
+    }
+
+    if (pageKey === 'about') {
+      if (!same(a.beliefs, b.beliefs)) parts.push('Bible Beliefs');
+      if (!same(a.leadership, b.leadership)) parts.push('Leadership');
+      return parts.length ? 'Changed: ' + parts.join(', ') : 'No changes';
     }
 
     if (pageKey === 'home') {
@@ -1442,6 +1643,8 @@ window.WynSite = (function () {
     blankButton: blankButton,
     blankAnnouncement: blankAnnouncement,
     blankGalleryPhoto: blankGalleryPhoto,
+    blankBelief: blankBelief,
+    blankLeader: blankLeader,
     youtubeId: youtubeId,
     safeUrl: safeUrl,
     safeImage: safeImage,

@@ -40,6 +40,7 @@
     'website/gatherings':     { view: viewWebsitePage,          label: 'Gatherings',           cap: 'website', arg: 'gatherings' },
     'website/online':         { view: viewWebsitePage,          label: 'Church Online',        cap: 'website', arg: 'online' },
     'website/whatson':        { view: viewWebsitePage,          label: 'What’s On',       cap: 'website', arg: 'whatson' },
+    'website/about':          { view: viewWebsitePage,          label: 'About',                cap: 'website', arg: 'about' },
     'website/history':        { view: viewWebsiteHistory,       label: 'Publish History',      cap: 'website' },
     'users':                  { view: viewUsers,                label: 'Users & Roles',        role: 'admin' },
     'users/new':              { view: viewUsers,                label: 'Users & Roles',        role: 'admin', arg: 'new' },
@@ -56,7 +57,8 @@
       'newsletter/compose', 'newsletter', 'newsletter/recipients'
     ] },
     { title: 'Website', icon: 'fa-globe', routes: [
-      'website/home', 'website/gatherings', 'website/online', 'website/whatson', 'website/history'
+      'website/home', 'website/gatherings', 'website/online', 'website/whatson', 'website/about',
+      'website/history'
     ] },
     { title: 'Settings', icon: 'fa-gear', routes: [
       'users', 'newsletter/settings', 'website/settings'
@@ -2951,12 +2953,20 @@
       web.wantFocus = pageKey === 'online' ? 'player' : '';
       web.lastFocus = '';
       web.previewPath = pageInfo(pageKey).path;
-      if (pageKey === 'home') {
-        web.open.set(web.draft.gatherings, true);
-        web.open.set(web.draft.whatsOn, true);
-      }
+      openWebBlocks();
       renderWebEditor();
     }).catch(webFail);
+  }
+
+  /* The home and About pages are a couple of fixed blocks, so both start open. */
+  function openWebBlocks() {
+    if (web.page === 'home') {
+      web.open.set(web.draft.gatherings, true);
+      web.open.set(web.draft.whatsOn, true);
+    } else if (web.page === 'about') {
+      web.open.set(web.draft.beliefs, true);
+      web.open.set(web.draft.leadership, true);
+    }
   }
 
   /** Saves what is outstanding when someone moves to another screen. */
@@ -3175,16 +3185,17 @@
       (list.length ? '' : '<div class="adm-hint">No buttons.</div>'));
   }
 
-  function wGallery(path) {
+  function wGallery(path, legend, hint) {
     var list = webGet(path) || [];
-    return group('Row of photos underneath <span class="adm-optional">(optional)</span>',
+    return group(legend || 'Row of photos underneath <span class="adm-optional">(optional)</span>',
       list.map(function (g, i) {
         return '<div class="web-row web-photo-row">' +
           wImage('Photo ' + (i + 1), path + '.' + i + '.image', { alt: path + '.' + i + '.imageAlt' }) +
           rowTools(path, i, list.length) +
         '</div>';
       }).join('') +
-      (list.length < 3 ? addButton(path, 'gallery', 'Add a Photo') : ''));
+      (list.length < 3 ? addButton(path, 'gallery', 'Add a Photo') : '') +
+      (hint ? '<div class="adm-hint">' + hint + '</div>' : ''));
   }
 
   /* ── Collapsible items: sections, cards, notices ── */
@@ -3192,7 +3203,7 @@
   function itemTitle(path, item) {
     if (path === 'hero') return 'Page banner';
     if (item.type === 'photo') return S.plain(item.imageAlt) || 'Wide photo';
-    return S.plain(item.title) || 'Untitled';
+    return S.plain(item.title || item.name) || 'Untitled';
   }
 
   function wItem(path, item, kind, body, tools) {
@@ -3463,9 +3474,84 @@
     '</div>';
   }
 
+  /* ── About ── */
+
+  function beliefRow(item, i, count) {
+    var p = 'beliefs.items.' + i;
+    return '<div class="web-row web-belief">' +
+      '<input type="text"' + wAttr(p + '.title') + ' value="' + esc(item.title) + '"' +
+        ' placeholder="e.g. The Bible" aria-label="Belief ' + (i + 1) + '">' +
+      '<textarea' + wAttr(p + '.text') + ' rows="3" placeholder="What we believe about it"' +
+        ' aria-label="Belief ' + (i + 1) + ', what we believe">' + esc(item.text) + '</textarea>' +
+      rowTools('beliefs.items', i, count) +
+    '</div>';
+  }
+
+  function leaderEditor(person, i, count) {
+    var p = 'leadership.leaders.' + i;
+    return wItem(p, person, '',
+      wCheck(p + '.visible', 'Show this card') +
+      wImage('Photo', p + '.image', { alt: p + '.imageAlt' }) +
+      '<div class="adm-hint">A portrait photo works best: it sits beside the words on a computer, ' +
+      'cropped from the top down, and runs the full width on a phone.</div>' +
+      '<div class="adm-grid-2">' +
+        wText('Role', p + '.role', { placeholder: 'e.g. Lead Pastor' }) +
+        wText('Name', p + '.name', { placeholder: 'e.g. Ps Jimm & Pynqi Gorgonia' }) +
+      '</div>' +
+      wArea('A few words about them', p + '.bio', { rows: 4 }),
+      rowTools('leadership.leaders', i, count));
+  }
+
+  function aboutEditor() {
+    var beliefs = web.draft.beliefs;
+    var leadership = web.draft.leadership;
+    var items = beliefs.items || [];
+    var leaders = leadership.leaders || [];
+    return wItem('beliefs', beliefs, '',
+        '<div class="adm-grid-2">' +
+          wText('Small heading', 'beliefs.label', { placeholder: 'e.g. What We Believe' }) +
+          wText('Heading', 'beliefs.title') +
+        '</div>' +
+        wArea('Introduction', 'beliefs.intro', { rows: 3 }) +
+        group('Beliefs',
+          items.map(function (item, i) { return beliefRow(item, i, items.length); }).join('') +
+          (items.length < 16 ? addButton('beliefs.items', 'belief', 'Add a Belief') : '') +
+          '<div class="adm-hint">Each belief is a short name, shown in bold, and what we believe ' +
+          'about it. **Bold**, *italic* and links work in the words.</div>') +
+        wGallery('beliefs.photos', 'Photos beside the beliefs',
+          'Stacked down the right of the list on a computer, and under it on a phone. ' +
+          'Remove them all and the list runs the full width.'), '') +
+      wItem('leadership', leadership, '',
+        '<div class="adm-grid-2">' +
+          wText('Small heading', 'leadership.label', { placeholder: 'e.g. Our People' }) +
+          wText('Heading', 'leadership.title') +
+        '</div>' +
+        wArea('Introduction', 'leadership.intro', { rows: 3 }) +
+        group('Leaders',
+          '<div class="web-list">' +
+            leaders.map(function (person, i) { return leaderEditor(person, i, leaders.length); }).join('') +
+          '</div>' +
+          (leaders.length < 8 ? addButton('leadership.leaders', 'leader', 'Add a Leader') : '') +
+          '<div class="adm-hint">One card is centred on the page; more sit side by side and ' +
+          'wrap onto new rows.</div>') +
+        group('Wide photo <span class="adm-optional">(optional)</span>',
+          wImage('Photo across the full width, under the cards', 'leadership.widePhoto.image',
+                 { alt: 'leadership.widePhoto.imageAlt' }) +
+          '<div class="adm-hint">Clear the address to leave it out.</div>') +
+        wGallery('leadership.photos', 'Row of photos <span class="adm-optional">(optional)</span>',
+          'Up to three side by side; one on its own runs the full width.') +
+        group('Closing',
+          wArea('Words', 'leadership.closing', { rows: 3 }) +
+          '<div class="adm-grid-2">' +
+            wText('Button text', 'leadership.buttonLabel', { optional: true }) +
+            wText('Button link', 'leadership.buttonUrl', { list: true }) +
+          '</div>'), '');
+  }
+
   function editorBody() {
     if (web.page === 'home') return homeEditor();
     if (web.page === 'online') return onlineEditor();
+    if (web.page === 'about') return aboutEditor();
     return sectionsEditor();
   }
 
@@ -3474,7 +3560,9 @@
     var site = S.normaliseAll(previewSite(web.draft));
     var out = [['/', 'Home'], ['/visit/', 'Your First Sunday'], ['/gatherings/', 'Gatherings'],
                ['/church-online/', 'Church Online'], ['/whats-on/', 'What’s On'],
-               ['/next-steps/', 'Next Steps'], ['/about/', 'About'], ['/give/', 'Give'],
+               ['/next-steps/', 'Next Steps'], ['/about/', 'About'],
+               ['/about/#beliefs', 'About — Bible Beliefs'], ['/about/#leadership', 'About — Leadership'],
+               ['/give/', 'Give'],
                ['/pray/', 'Let Us Pray For You / Contact']];
     [['gatherings', '/gatherings/', 'Gatherings'], ['whatson', '/whats-on/', 'What’s On']].forEach(function (pg) {
       site[pg[0]].sections.forEach(function (s) {
@@ -3496,7 +3584,9 @@
     online: 'The video on the Church Online page. Paste this week’s livestream link, check it plays ' +
             'in the preview, and publish.',
     whatson: 'The banner, every section and the announcements on the What’s On page. The site menu ' +
-             'follows what is here.'
+             'follows what is here.',
+    about: 'The Bible Beliefs and Leadership sections of the About page — their words, the leader ' +
+           'cards and every photo.'
   };
 
   function renderWebEditor() {
@@ -3668,7 +3758,7 @@
     if (target.hasAttribute('data-w-image')) syncWebThumb(path, target.value);
     if (path === 'videoUrl') updateYt();
     var host = target.closest('[data-w-item]');
-    if (host && /(^|\.)(title|visible|imageAlt)$/.test(path)) refreshItemHead(host);
+    if (host && /(^|\.)(title|name|visible|imageAlt)$/.test(path)) refreshItemHead(host);
     webChanged();
   }
 
@@ -3746,6 +3836,8 @@
     if (kind === 'detail') return S.blankDetail();
     if (kind === 'button') return S.blankButton('', '', list.length ? 'outline' : 'primary');
     if (kind === 'gallery') return S.blankGalleryPhoto();
+    if (kind === 'belief') return S.blankBelief();
+    if (kind === 'leader') return S.blankLeader();
     return null;
   }
 
@@ -3962,6 +4054,15 @@
   function previewTarget(doc, itemPath) {
     var parts = itemPath.split('.');
     if (web.page === 'online') return doc.getElementById('ytThumb');
+    if (web.page === 'about') {
+      var block = doc.getElementById(parts[0] === 'leadership' ? 'leadership' : 'beliefs');
+      if (block && parts[1] === 'leaders' && parts[2] !== undefined) {
+        var before = (web.draft.leadership.leaders || []).slice(0, +parts[2] + 1)
+          .filter(function (p) { return p.visible !== false; }).length;
+        return block.querySelectorAll('.pastor-card')[before - 1] || block;
+      }
+      return block;
+    }
     if (web.page === 'home') {
       var region = regionElement(doc, parts[0] === 'gatherings' ? 'home-gatherings' : 'home-whats-on');
       if (region && parts[1] === 'cards' && parts[2] !== undefined) {
@@ -4036,10 +4137,7 @@
     }
     web.draft = S.normalise(web.page, web.state.published[web.page]);
     web.open = new WeakMap();
-    if (web.page === 'home') {
-      web.open.set(web.draft.gatherings, true);
-      web.open.set(web.draft.whatsOn, true);
-    }
+    openWebBlocks();
     btn.classList.remove('is-confirm');
     btn.textContent = 'Discard Changes';
     rerenderWebEditor();

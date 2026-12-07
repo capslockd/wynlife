@@ -851,6 +851,8 @@ html, body { overflow-x: clip; }
 .web-detail { grid-template-columns: 116px minmax(0, 0.8fr) minmax(0, 1.4fr) auto; }
 .web-button-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 150px auto; }
 .web-photo-row { grid-template-columns: minmax(0, 1fr) auto; }
+.web-belief { grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto; }
+.web-belief + .web-belief { border-top: 1px dashed var(--border); padding-top: 10px; }
 .web-add { justify-self: start; }
 .web-adds { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
 
@@ -1013,6 +1015,11 @@ body.web-full-open { overflow: hidden; }
   .web-button-row > .web-tools { grid-column: 2; grid-row: 1; }
   .web-button-row > input[list] { grid-column: 1 / -1; grid-row: 2; }
   .web-button-row > select { grid-column: 1 / -1; grid-row: 3; }
+  /* The belief's name and its tools on one line, the words underneath. */
+  .web-belief { grid-template-columns: minmax(0, 1fr) auto; }
+  .web-belief > input { grid-column: 1; grid-row: 1; }
+  .web-belief > .web-tools { grid-column: 2; grid-row: 1; }
+  .web-belief > textarea { grid-column: 1 / -1; grid-row: 2; }
 }
 
 /* ── Print: reports only ── */

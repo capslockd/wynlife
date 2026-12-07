@@ -29,13 +29,14 @@
  * token is kept in Script Properties, never in the spreadsheet.
  ****************************************************************************/
 
-var WEB_PAGES = ['home', 'gatherings', 'online', 'whatson'];
+var WEB_PAGES = ['home', 'gatherings', 'online', 'whatson', 'about'];
 
 var WEB_PAGE_LABELS = {
   home: 'Home Page',
   gatherings: 'Gatherings',
   online: 'Church Online',
-  whatson: 'What’s On'
+  whatson: 'What’s On',
+  about: 'About'
 };
 
 /* The only files publishing may change, and the only regions it may write
@@ -50,6 +51,7 @@ var WEB_REGIONS = [
   'gatherings-hero', 'gatherings-subnav', 'gatherings-sections',
   'online-player', 'online-watch-link',
   'whatson-hero', 'whatson-subnav', 'whatson-sections',
+  'about-beliefs', 'about-leadership',
   'menu-gatherings', 'menu-whatson', 'footer-gatherings'
 ];
 
@@ -62,7 +64,8 @@ var WEB_SITEMAP_LOC = {
   'index.html':         'https://www.wynlife.com.au/',
   'gatherings.html':    'https://www.wynlife.com.au/gatherings/',
   'church-online.html': 'https://www.wynlife.com.au/church-online/',
-  'whats-on.html':      'https://www.wynlife.com.au/whats-on/'
+  'whats-on.html':      'https://www.wynlife.com.au/whats-on/',
+  'about.html':         'https://www.wynlife.com.au/about/'
 };
 
 var WEB_SITEMAP_FILE = 'sitemap.xml';
