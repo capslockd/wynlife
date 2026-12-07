@@ -407,8 +407,8 @@
           'this week’s sermon and announcements. Giving, Child Safety, the header and the ' +
           'footer come pre-filled.</li>' +
         '<li>Watch the preview on the right as you type, and send yourself a test.</li>' +
-        '<li>Send it to the list. Every copy goes out individually with its own ' +
-          'unsubscribe link.</li>' +
+        '<li>Send it to the list now, or press <strong>Schedule</strong> to pick a day and time. ' +
+          'Every copy goes out individually with its own unsubscribe link.</li>' +
         '<li><a href="#/newsletter">Newsletter History</a> — every issue is kept, so you can ' +
           'reopen last week’s and start from it.</li>' +
       '</ol>';
@@ -1662,7 +1662,7 @@
           : nlSched
             ? 'Scheduled to go to ' + nlGroupName(nlSched.group) + ' on ' +
               nlWhen(nlSched.ms) + '. Save Draft updates what goes out; to change ' +
-              'the time or cancel, press Send to the List.'
+              'the time or cancel, press Change Schedule.'
             : '');
         /* A scheduled send that stopped, or is being retried, says why. */
         if (!gone && issue.scheduleError) {
@@ -1728,6 +1728,8 @@
   }
 
   function nlUpdateBadge() {
+    var schedBtn = document.getElementById('nlSchedOpen');
+    if (schedBtn) schedBtn.textContent = nlSched ? 'Change Schedule' : 'Schedule';
     var badge = document.getElementById('nlSavedAs');
     if (badge) badge.textContent = nlBadgeText();
   }
@@ -1868,6 +1870,8 @@
           '<button class="adm-btn" type="button" id="nlSave">Save Draft</button>' +
           '<button class="adm-btn secondary" type="button" id="nlTestOpen">Send a Test</button>' +
           '<button class="adm-btn secondary" type="button" id="nlSendOpen">Send to the List</button>' +
+          '<button class="adm-btn secondary" type="button" id="nlSchedOpen">' +
+            (nlSched ? 'Change Schedule' : 'Schedule') + '</button>' +
           '<button class="adm-btn secondary" type="button" id="nlDownload">Download HTML</button>' +
           '<a class="adm-btn secondary" href="#/newsletter">History</a>' +
           '<span class="adm-hint" id="nlSavedAs">' + esc(nlBadgeText()) + '</span>' +
@@ -1938,7 +1942,8 @@
     });
 
     on('nlTestOpen', 'click', renderTestPanel);
-    on('nlSendOpen', 'click', renderSendPanel);
+    on('nlSendOpen', 'click', function () { renderSendPanel(false); });
+    on('nlSchedOpen', 'click', function () { renderSendPanel(true); });
     on('nlDownload', 'click', function () {
       var name = 'wynlife-newsletter-' + (nlDraft.issueDate || 'draft') + '-' +
                  nlDraft.design + '.html';
@@ -2281,11 +2286,17 @@
 
   /* ── The real send ── */
 
-  function renderSendPanel() {
-    document.getElementById('nlSendSlot').innerHTML =
+  /* `later` opens the panel with Later already picked (the Schedule button). */
+  function renderSendPanel(later) {
+    var slot = document.getElementById('nlSendSlot');
+    slot.innerHTML =
       '<div class="adm-panel nl-confirm"><p class="adm-sub" style="margin:0;">Loading the list…</p></div>';
+    slot.scrollIntoView({ block: 'nearest' });
 
-    A.call('nlRecipients').then(drawSendPanel).catch(function (err) {
+    A.call('nlRecipients').then(function (list) {
+      drawSendPanel(list, later);
+      slot.scrollIntoView({ block: 'nearest' });
+    }).catch(function (err) {
       document.getElementById('nlSendSlot').innerHTML =
         '<div class="adm-panel nl-confirm"><div class="adm-msg error">' +
         esc(err.message) + '</div></div>';
@@ -2294,7 +2305,7 @@
 
   /* `list` is the nlRecipients answer; kept so the panel can be redrawn
      after scheduling without asking for the list again. */
-  function drawSendPanel(list) {
+  function drawSendPanel(list, preferLater) {
     var subscribed = list.recipients.filter(function (r) { return r.status === 'subscribed'; });
     var groups = list.groups.slice();
     /* A scheduled group nobody is subscribed in any more must still be
@@ -2312,7 +2323,7 @@
           esc(g) + ' (' + count + ')</option>';
       }).join('');
 
-    var later = !!nlSched;
+    var later = !!nlSched || !!preferLater;
     document.getElementById('nlSendSlot').innerHTML =
       '<div class="adm-panel nl-confirm">' +
         '<h2 style="font-size:1.1rem;">Send to the list</h2>' +
@@ -2455,6 +2466,7 @@
         /* The first chunk took the issue off its schedule, if it had one. */
         if (!offset && nlSched) {
           nlSched = null;
+          nlUpdateBadge();
           if (unschedule) unschedule.remove();
           unschedule = null;
         }
